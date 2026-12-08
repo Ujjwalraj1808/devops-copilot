@@ -163,7 +163,8 @@ tests/            pytest suite;  eval/  retrieval/answer evaluation
 - `ci.yml` (PRs and pushes to `main`): ruff, mypy, actionlint; pytest with an 85% coverage floor; `pip-audit` of the
   locked dependencies; Docker build, container smoke test against `/health`, Trivy image scan (fixable HIGH/CRITICAL).
   Third-party actions are pinned to commit SHAs.
-- `eval.yml`: runs the evaluation on pushes to `main` / manually (needs the `GEMINI_API_KEY` secret).
+- `eval.yml`: runs the evaluation, manually only (Actions tab → Eval → Run workflow); needs the `GEMINI_API_KEY`
+  secret and more embedding quota than the free tier's daily limit.
 - `refresh-docs.yml`: weekly docs refresh + ingest (skipped on forks' schedules).
 
 ## WorkflowTrim

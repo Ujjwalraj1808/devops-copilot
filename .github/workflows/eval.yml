@@ -1,8 +1,7 @@
 name: Eval
 
+# Manual only: a run fetches the docs and embeds ~2,200 chunks, more than the Gemini free tier's 1,000 embeds/day.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
