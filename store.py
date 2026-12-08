@@ -98,7 +98,8 @@ class ConversationStore:
             "SELECT role, text FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?",
             (conversation_id, config.HISTORY_MESSAGES),
         )
-        kept, used = [], 0
+        kept: list[dict] = []
+        used = 0
         for row in rows:  # newest first
             used += len(row["text"])
             if kept and used > config.HISTORY_CHAR_BUDGET:

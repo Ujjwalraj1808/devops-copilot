@@ -100,6 +100,11 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="DevOps Copilot", lifespan=lifespan)
 
 
+def client_ip(request: Request) -> str:
+    """The peer address; ASGI servers may omit it (e.g. some test transports), so fall back to a fixed key."""
+    return request.client.host if request.client else "unknown"
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     """Body-size limit, per-IP rate limit and security headers."""
@@ -108,7 +113,7 @@ async def guard(request: Request, call_next):
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > limit:
         return JSONResponse({"detail": "Request body is too large."}, status_code=413)
-    if path in RATE_LIMITED_ROUTES and not app.state.rate_limiter.allow(request.client.host, time.time()):
+    if path in RATE_LIMITED_ROUTES and not app.state.rate_limiter.allow(client_ip(request), time.time()):
         log_request(path, 429, time.perf_counter(), {})
         detail = f"Rate limit exceeded: at most {config.RATE_LIMIT_PER_MINUTE} requests per minute per IP. Try again shortly."
         return JSONResponse({"detail": detail}, status_code=429)

@@ -6,3 +6,21 @@ extend-exclude = ["docs_source", "data"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["*.py", "workflowtrim", "eval"]
+exclude = ["^tests/", "^tmp/", "^docs_source/", "^data/"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "tmp/*", ".venv/*", "eval/*"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = true

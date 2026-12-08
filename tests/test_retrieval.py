@@ -65,3 +65,10 @@ def test_vector_top_handles_small_index(retriever):
     ids, best = retriever.vector_top(keyword_embed("docker"), 50)
     assert len(ids) == retriever.collection.count()
     assert 0.0 < best <= 1.0
+
+
+def test_missing_index_starts_empty_and_finds_nothing(tmp_path):
+    empty = retrieval.Retriever(tmp_path / "chroma", tmp_path / "missing-bm25.pkl")
+    assert not empty.ready
+    assert empty.bm25_top("timeout", 3) == []
+    assert empty.search("timeout", keyword_embed) == []

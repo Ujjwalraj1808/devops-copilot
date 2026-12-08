@@ -1,5 +1,6 @@
 """Hybrid retrieval: vector search + BM25, merged with Reciprocal Rank Fusion."""
 
+import logging
 import pickle
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import ingest
 TOP_PER_METHOD = 10
 RRF_K = 60
 TOP_K = 6
+log = logging.getLogger("devops_copilot")
 
 
 def rrf_merge(rankings: list[list[str]], k: int = RRF_K) -> list[tuple[str, float]]:
@@ -23,11 +25,22 @@ def rrf_merge(rankings: list[list[str]], k: int = RRF_K) -> list[tuple[str, floa
 class Retriever:
     def __init__(self, chroma_dir: Path, bm25_path: Path):
         self.collection = ingest.open_collection(chroma_dir)
-        saved = pickle.loads(bm25_path.read_bytes())
-        self.ids: list[str] = saved["ids"]
-        self.bm25 = saved["bm25"]
+        self.ids: list[str] = []
+        self.bm25 = None
+        if bm25_path.exists():
+            saved = pickle.loads(bm25_path.read_bytes())  # written by ingest.py, never user-supplied
+            self.ids, self.bm25 = saved["ids"], saved["bm25"]
+        else:
+            # No index yet (fresh clone or new container): start anyway; docs questions fall back to web/general.
+            log.warning("no BM25 index at %s; run `python ingest.py` to enable docs answers", bm25_path)
+
+    @property
+    def ready(self) -> bool:
+        return self.bm25 is not None and self.collection.count() > 0
 
     def bm25_top(self, query: str, n: int) -> list[str]:
+        if self.bm25 is None:
+            return []
         scores = self.bm25.get_scores(ingest.tokenize(query))
         order = sorted(range(len(scores)), key=lambda i: (-scores[i], self.ids[i]))
         return [self.ids[i] for i in order[:n] if scores[i] > 0]
@@ -40,7 +53,9 @@ class Retriever:
         return ids, (1 - distances[0]) if distances else 0.0
 
     def search(self, query: str, embed) -> list[dict]:
-        """Top chunks for the query, or [] when the best vector match is below the threshold."""
+        """Top chunks for the query, or [] when the best vector match is below the threshold (or there is no index)."""
+        if not self.ready:
+            return []
         vector_ids, best = self.vector_top(embed(query), TOP_PER_METHOD)
         if best < config.SIMILARITY_THRESHOLD:
             return []

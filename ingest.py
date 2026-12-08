@@ -46,7 +46,8 @@ def split_sections(body: str, title: str) -> list[tuple[str, str]]:
     Sections that hold only a heading line are dropped.
     """
     sections: list[tuple[str, list[str], bool]] = []
-    heading, lines, has_body = title, [], False
+    heading, has_body = title, False
+    lines: list[str] = []
     in_fence = False
     for line in body.splitlines():
         if FENCE_RE.match(line):

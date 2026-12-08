@@ -31,7 +31,9 @@ def embed_query(text: str) -> list[float]:
     """Embed a search query in the documented gemini-embedding-2 query format."""
     contents = [types.Content(parts=[types.Part(text=f"task: search result | query: {text}")])]
     response = client().models.embed_content(model=config.EMBEDDING_MODEL, contents=contents)
-    return response.embeddings[0].values
+    if not response.embeddings or response.embeddings[0].values is None:
+        raise RuntimeError("Gemini returned no embedding for the query")
+    return list(response.embeddings[0].values)
 
 
 def to_contents(history: list[dict], message: str) -> list[types.Content]:

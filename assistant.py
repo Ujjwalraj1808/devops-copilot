@@ -13,6 +13,7 @@ to the ConversationStore so conversations can be reopened.
 import logging
 import time
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import chat
 import files as files_module
@@ -98,7 +99,7 @@ def run_turn(
     history = store.history(conversation_id)
     attached = store.get_files(conversation_id, file_ids)
     decision = router.route(message, mode, bool(attached))
-    state = {
+    state: dict[str, Any] = {
         "route": decision.name,
         "route_reason": decision.reason,
         "files": [{"id": f["id"], "name": f["name"], "kind": f["kind"]} for f in attached],

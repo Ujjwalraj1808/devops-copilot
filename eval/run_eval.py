@@ -89,7 +89,8 @@ def results_markdown(metrics: dict, rows: list[dict]) -> str:
     ]
     for r in rows:
         cells = [
-            {True: "yes", False: "no"}.get(r.get(key), "-") for key in ("hit", "keywords", "citation_ok", "refused")
+            {True: "yes", False: "no"}.get(r[key], "-") if isinstance(r.get(key), bool) else "-"
+            for key in ("hit", "keywords", "citation_ok", "refused")
         ]
         lines.append(f"| {r['question']} | {' | '.join(cells)} | {r['seconds']:.1f} |")
     return "\n".join(lines) + "\n"
