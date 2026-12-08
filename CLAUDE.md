@@ -59,15 +59,25 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
 - google-genai 3.x uses **httpx2**, whose exceptions are not httpx subclasses: `gemini.TRANSPORT_ERRORS` covers both.
 - Docker image drops chromadb's unused `kubernetes`, `onnxruntime`, `tokenizers` (never imported with a
   PersistentClient + own embeddings) and the base image's pip: 880 MB → 624 MB, image CVEs 10 → 4.
-- Compose binds `127.0.0.1:8000` (reverse proxy in front, see DEPLOY.md) and mounts `docs_source` read-only.
+- Compose binds `127.0.0.1:${PORT:-8000}` (reverse proxy in front, see DEPLOY.md) and mounts `docs_source`
+  read-only. On this PC port 8000 is used by another project's container (ai-weather-forecast-app), so run
+  `PORT=8010 docker compose up --build`.
+- Gemini fails fast (`GEMINI_TIMEOUT_SECONDS=25`, `GEMINI_RETRY_ATTEMPTS=1`) and a failed provider is tried last for
+  `PROVIDER_COOLDOWN_SECONDS=120`. Measured: 176 s per answer before; 33–78 s while Gemini failed; 4 s with cool-down.
+- Groq default `qwen/qwen3.8-27b`: same citation result as `openai/gpt-oss-120b` with ~2.4x fewer output tokens
+  (gpt-oss spends hidden reasoning tokens), so the free quota lasts longer.
 
 ## Known issues / pending
 - chromadb 1.5.9 has 4 advisories (PYSEC-2026-311, -3813, -3814, -3815) with no fixed release. They concern the Chroma
   HTTP server/auth, which this app never runs; CI ignores exactly these IDs. Re-check on each chromadb release.
 - Local index has 1,200 of ~2,200 chunks (free-tier daily embed quota); finish with another ingest run.
 - `eval/run_eval.py` has never been run end-to-end; `SIMILARITY_THRESHOLD = 0.70` was tuned on the partial index.
-- Gemini primary model often returned 503 on 2026-12-08; one docs answer took 180 s through the Gemini fallbacks.
-  A total time budget across the whole chain is not implemented (each provider has its own timeout).
+- On 2026-12-08 Gemini returned 503/timeouts all afternoon and then 429 (free daily quota used up). A total time
+  budget across the whole chain is not implemented (each provider has its own timeout).
+- Groq free tier returns 429 after a few quick docs questions (each sends ~4,100 prompt tokens); Ollama then answers.
+- Ollama `llama3.2:3b` on this CPU-only laptop: 53–166 s per docs answer and it ignores the `[n]` citation format
+  (UI shows the citation warning). A larger local model would cite better but be slower.
+- A freshly started process has no cool-down state, so its first request still waits for Gemini's timeout.
 - Groq default `qwen/qwen3.8-27b` verified live on 2026-12-08 (`llama-3.3-70b-versatile` was not offered to the key). Groq's catalogue changes; check `GET /openai/v1/models` if Groq calls fail with 404.
 - No auth; in-memory rate limiter and docs sessions (single process).
 - CI has not run on GitHub yet (repo not pushed), so CI duration is unknown.

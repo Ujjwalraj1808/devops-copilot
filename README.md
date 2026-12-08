@@ -60,7 +60,7 @@ a Gemini key (or when the embedding call fails), docs questions in Auto mode fal
 
 ```bash
 cp .env.example .env          # then put GEMINI_API_KEY (and optionally GROQ_API_KEY) in .env
-docker compose up --build     # http://127.0.0.1:8000
+docker compose up --build     # http://127.0.0.1:8000  (port taken? PORT=8010 docker compose up --build)
 ```
 
 The container starts even without a built index (docs answers then fall back to general chat). To build the index

@@ -3,7 +3,7 @@ services:
     build: .
     image: devops-copilot
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${PORT:-8000}:8000" # PORT=8010 docker compose up, if 8000 is taken
     env_file:
       - path: .env
         required: false
