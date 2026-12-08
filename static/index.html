@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>DevOps Copilot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230969da'/%3E%3Cpath d='M9 11l6 5-6 5M17 22h7' stroke='white' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #ffffff; --side: #f6f8fa; --panel: #ffffff; --ink: #1f2328; --muted: #656d76; --line: #d0d7de;
+    --accent: #0969da; --accent-ink: #ffffff; --user: #ddf4ff; --user-line: #b6e3ff; --code-bg: #f6f8fa;
+    --add: #dafbe1; --add-ink: #116329; --del: #ffebe9; --del-ink: #82071e;
+    --warn: #fff8c5; --warn-ink: #7d4e00; --warn-line: #d4a72c; --err: #cf222e; --err-bg: #ffebe9;
+    --info: #ddf4ff; --info-ink: #0550ae; --hover: rgba(208, 215, 222, .35); --shadow: 0 1px 2px rgba(31, 35, 40, .08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --side: #010409; --panel: #161b22; --ink: #e6edf3; --muted: #8b949e; --line: #30363d;
+      --accent: #4493f8; --accent-ink: #0d1117; --user: #10304f; --user-line: #1f4b7a; --code-bg: #0d1117;
+      --add: #12361f; --add-ink: #7ee787; --del: #4a1d20; --del-ink: #ffa198;
+      --warn: #3b2e0b; --warn-ink: #e3b341; --warn-line: #7d5e10; --err: #ff7b72; --err-bg: #3a1618;
+      --info: #10304f; --info-ink: #79c0ff; --hover: rgba(110, 118, 129, .2); --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); display: flex; overflow: hidden; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  [hidden] { display: none !important; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  /* ---- sidebar ---- */
+  aside { width: 272px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 14px 14px 8px; }
+  .brand svg { width: 30px; height: 30px; flex: none; }
+  .brand b { display: block; line-height: 1.2; }
+  .brand small { color: var(--muted); font-size: 12px; }
+  .new { margin: 8px 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-weight: 600; text-align: left; }
+  .new:hover { border-color: var(--accent); }
+  #list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; min-height: 0; }
+  .group { margin: 12px 8px 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .conv { display: flex; align-items: center; border-radius: 8px; }
+  .conv:hover, .conv.active { background: var(--hover); }
+  .conv.active { font-weight: 600; }
+  .conv .open { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 8px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .conv .del { border: 0; background: none; color: var(--muted); padding: 6px 9px; border-radius: 6px; opacity: 0; }
+  .conv:hover .del, .conv .del:focus-visible { opacity: 1; }
+  .conv .del:hover { color: var(--err); }
+  .empty-list { color: var(--muted); font-size: 13px; padding: 8px 12px; }
+  .side-foot { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+
+  /* ---- main ---- */
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100%; }
+  .top { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .top h1 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #menu { display: none; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 5px 10px; }
+  select { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  #scroller { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
+  #chat { max-width: 800px; margin: 0 auto; padding: 18px 16px 28px; }
+
+  .welcome { text-align: center; padding: 6vh 8px 8px; color: var(--muted); }
+  .welcome h2 { color: var(--ink); font-size: 24px; margin: 0 0 6px; }
+  .welcome p { margin: 0 auto 22px; max-width: 560px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; text-align: left; }
+  .card { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow); }
+  .card:hover { border-color: var(--accent); }
+  .card b { display: block; font-size: 13px; color: var(--accent); margin-bottom: 2px; }
+  .card span { color: var(--ink); font-size: 13.5px; }
+
+  .msg { display: flex; gap: 12px; margin: 0 0 18px; }
+  .msg.user { justify-content: flex-end; }
+  .avatar { width: 30px; height: 30px; border-radius: 8px; flex: none; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+  .bubble { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .msg.user .bubble { background: var(--user); border: 1px solid var(--user-line); border-radius: 14px; padding: 9px 14px; max-width: 85%; }
+  .msg.bot .bubble { flex: 1; padding-top: 3px; }
+  .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+  .route { font-weight: 600; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); }
+  .route.docs { color: #1a7f37; } .route.web { color: var(--info-ink); } .route.code { color: #8250df; } .route.files { color: #bc4c00; }
+  .body > :first-child { margin-top: 0; } .body > :last-child { margin-bottom: 0; }
+  .body p { margin: 0 0 10px; }
+  .body h3, .body h4, .body h5 { margin: 14px 0 6px; line-height: 1.3; }
+  .body h3 { font-size: 17px; } .body h4 { font-size: 15.5px; } .body h5 { font-size: 14.5px; }
+  .body ul, .body ol { margin: 0 0 10px; padding-left: 22px; }
+  .body a { color: var(--accent); }
+  .body hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+  .body table { border-collapse: collapse; margin: 6px 0 12px; display: block; overflow-x: auto; max-width: 100%; }
+  .body th, .body td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; }
+  .body th { background: var(--code-bg); }
+  code { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code-bg); border: 1px solid var(--line); padding: 1px 5px; border-radius: 5px; }
+  pre { position: relative; margin: 8px 0 12px; padding: 12px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+  pre code { background: none; border: 0; padding: 0; }
+  pre .lang { position: absolute; top: 6px; left: 12px; font-size: 11px; color: var(--muted); }
+  pre.has-lang { padding-top: 26px; }
+  .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  .cite { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .cite:hover { text-decoration: underline; }
+
+  .notice { margin: 8px 0 0; padding: 6px 10px; font-size: 13px; border-radius: 8px; background: var(--info); color: var(--info-ink); }
+  .badge { display: inline-block; margin: 8px 0 0; padding: 3px 8px; font-size: 12.5px; border-radius: 6px; background: var(--warn); color: var(--warn-ink); border: 1px solid var(--warn-line); }
+  .sources { margin: 12px 0 0; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; }
+  .sources h6 { margin: 0 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .sources ol { margin: 0; padding-left: 20px; }
+  .sources a { color: var(--accent); }
+  .sources small { color: var(--muted); }
+  .actions { margin-top: 8px; display: flex; gap: 6px; }
+  .actions button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; font-size: 12px; padding: 2px 8px; color: var(--muted); }
+  .actions button:hover { color: var(--ink); border-color: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .file { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--code-bg); border-radius: 8px; padding: 2px 8px; font-size: 12.5px; }
+  .file.err { border-color: var(--err); color: var(--err); }
+  .file button { border: 0; background: none; padding: 0 2px; color: var(--muted); }
+
+  .summary { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
+  .pill { font-size: 12.5px; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
+  .pill.bad { background: var(--del); color: var(--del-ink); } .pill.good { background: var(--add); color: var(--add-ink); }
+  .findings { list-style: none; margin: 0 0 10px; padding: 0; font-size: 14px; }
+  .findings li { padding: 6px 0; border-bottom: 1px solid var(--line); } .findings li:last-child { border-bottom: 0; }
+  .tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 0 7px; border-radius: 5px; background: var(--code-bg); border: 1px solid var(--line); margin-right: 4px; }
+  .diff { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; background: var(--panel); }
+  .diff div { padding: 0 10px; white-space: pre; }
+  .diff .add { background: var(--add); color: var(--add-ink); } .diff .del { background: var(--del); color: var(--del-ink); } .diff .hunk { background: var(--code-bg); color: var(--muted); }
+  .note { color: var(--muted); font-style: italic; }
+  .error { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--err-bg); color: var(--err); border: 1px solid var(--err); }
+  .error button { border: 1px solid var(--err); background: none; border-radius: 6px; padding: 2px 10px; color: var(--err); }
+  .typing { display: inline-flex; gap: 4px; align-items: center; padding: 4px 0; color: var(--muted); font-size: 13px; }
+  .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite ease-in-out; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  .typing span { margin-left: 6px; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .typing i { animation: none; } #scroller { scroll-behavior: auto; } }
+
+  /* ---- composer ---- */
+  form { padding: 8px 16px 12px; background: var(--bg); }
+  .composer { max-width: 800px; margin: 0 auto; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 8px 10px; box-shadow: var(--shadow); }
+  .composer:focus-within { border-color: var(--accent); }
+  .composer .row { display: flex; align-items: flex-end; gap: 6px; }
+  textarea { flex: 1; min-height: 40px; max-height: 40vh; padding: 8px 6px; font: inherit; color: var(--ink); background: transparent; border: 0; resize: none; outline: none; overflow-y: hidden; }
+  #yaml { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; min-height: 130px; overflow-y: auto; resize: vertical; }
+  .icon { border: 0; background: none; border-radius: 8px; padding: 8px 10px; color: var(--muted); font-size: 17px; line-height: 1; }
+  .icon:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  .send { border: 0; background: var(--accent); color: var(--accent-ink); border-radius: 10px; padding: 9px 16px; font-weight: 600; min-height: 38px; }
+  .send.stop { background: var(--err); color: #fff; }
+  .hint { max-width: 800px; margin: 6px auto 0; font-size: 12px; color: var(--muted); text-align: center; }
+
+  @media (max-width: 760px) {
+    aside { position: fixed; z-index: 20; top: 0; bottom: 0; left: 0; transform: translateX(-100%); transition: transform .2s; width: 82vw; max-width: 320px; }
+    body.drawer aside { transform: none; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .4); }
+    #menu { display: inline-block; }
+    .msg.user .bubble { max-width: 92%; }
+    .conv .del { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) { aside { transition: none; } }
+</style>
+</head>
+<body>
+<aside aria-label="Conversations">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0969da"/><path d="M9 11l6 5-6 5M17 22h7" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><b>DevOps Copilot</b><small>AI assistant</small></div>
+  </div>
+  <button type="button" class="new" id="new">＋ New chat</button>
+  <nav id="list" aria-label="Saved conversations"></nav>
+  <div class="side-foot">Chats are saved on this server and deleted after 30 days.</div>
+</aside>
+
+<div class="main">
+  <div class="top">
+    <button type="button" id="menu" aria-label="Open conversations">☰</button>
+    <h1 id="title">New chat</h1>
+    <label class="sr" for="mode">Answer mode</label>
+    <select id="mode" title="How should the assistant answer?">
+      <option value="auto">Auto (smart routing)</option>
+      <option value="docs">DevOps docs only</option>
+      <option value="web">Web search</option>
+      <option value="code">Code &amp; debugging</option>
+      <option value="general">General chat</option>
+      <option value="workflow">Analyze workflow</option>
+    </select>
+  </div>
+
+  <main id="scroller"><div id="chat" aria-live="polite" aria-label="Conversation"></div></main>
+
+  <form id="form" autocomplete="off">
+    <div class="composer">
+      <div class="chips" id="attached" aria-label="Attached files"></div>
+      <div class="row" id="chatRow">
+        <button type="button" class="icon" id="attach" title="Attach a PDF, DOCX, text or code file" aria-label="Attach a file">📎</button>
+        <input type="file" id="picker" hidden multiple accept=".pdf,.docx,.txt,.md,.csv,.log,.json,.yaml,.yml,.toml,.xml,.html,.css,.sql,.sh,.ps1,.bat,.py,.js,.mjs,.ts,.tsx,.jsx,.java,.kt,.go,.rs,.c,.h,.cpp,.hpp,.cs,.rb,.php,.swift,.tf,.gradle,.dockerfile,Dockerfile">
+        <label class="sr" for="message">Message</label>
+        <textarea id="message" placeholder="Message DevOps Copilot…" rows="1" maxlength="20000"></textarea>
+        <button type="submit" class="send" id="send">Send</button>
+      </div>
+      <div class="row" id="yamlRow" hidden>
+        <label class="sr" for="yaml">Workflow YAML</label>
+        <textarea id="yaml" placeholder="Paste a GitHub Actions workflow (must contain top-level on: and jobs:)" spellcheck="false"></textarea>
+        <span style="display:flex; flex-direction:column; gap:6px">
+          <button type="button" class="send" id="example" style="background:var(--panel); color:var(--ink); border:1px solid var(--line)">Example</button>
+          <button type="submit" class="send" id="analyzeBtn">Analyze</button>
+        </span>
+      </div>
+    </div>
+    <div class="hint" id="hint">Enter to send · Shift+Enter for a new line · answers can be wrong - check the sources</div>
+  </form>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const chat = $("chat"), form = $("form"), messageBox = $("message"), yamlBox = $("yaml");
+const sendBtn = $("send"), scroller = $("scroller"), modeSel = $("mode"), picker = $("picker");
+
+const ROUTES = {
+  docs: ["DevOps docs", "📚"], web: ["Web search", "🌐"], code: ["Code", "⌨"], files: ["Files", "📎"],
+  general: ["General", "💬"], workflow: ["Workflow", "⚙"],
+};
+const CARDS = [
+  ["DevOps docs", "How do I cache dependencies in GitHub Actions?"],
+  ["Web search", "What is the latest stable version of Python?"],
+  ["Code & debugging", "Why does `TypeError: 'NoneType' object is not subscriptable` happen in Python?"],
+  ["Workflow", "Switch to “Analyze workflow” and paste a workflow to check it with actionlint and WorkflowTrim."],
+];
+const EXAMPLE_WORKFLOW = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo hi\n";
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+let conversationId = localStorage.getItem("dc_conversation") || newId();
+localStorage.setItem("dc_conversation", conversationId);   // a reload reopens the chat that was in progress
+let busy = false, controller = null, lastRequest = null;
+let attached = [];   // {id, name, kind, status: "uploading"|"ready"|"error", error}
+
+function newId() { return crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now().toString(36)); }
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])); }
+function safeUrl(u) { return /^https?:\/\//i.test(u) ? escapeHtml(u) : "#"; }
+function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } }
+
+// ---------- Markdown (safe subset) ----------
+function inline(text, sources) {
+  let html = escapeHtml(text)
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+  return html.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (m, group) => {
+    const links = group.split(",").map(x => Number(x.trim())).map(n => {
+      const s = sources.find(x => x.n === n);
+      return s ? `<a class="cite" href="${safeUrl(s.url)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(s.title)}">[${n}]</a>` : null;
+    });
+    return links.every(Boolean) ? links.join("") : m;
+  });
+}
+function citedNumbers(text) {
+  return new Set([...text.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)].flatMap(m => m[1].split(",").map(x => Number(x.trim()))));
+}
+
+function tableHtml(rows, sources) {
+  const cells = r => r.replace(/^\s*\||\|\s*$/g, "").split("|").map(c => c.trim());
+  const head = cells(rows[0]);
+  const body = rows.slice(2).map(cells);
+  return `<table><thead><tr>${head.map(h => `<th>${inline(h, sources)}</th>`).join("")}</tr></thead><tbody>` +
+    body.map(r => `<tr>${r.map(c => `<td>${inline(c, sources)}</td>`).join("")}</tr>`).join("") + `</tbody></table>`;
+}
+
+function textBlocks(text, sources) {
+  const out = [], lines = text.split("\n");
+  let para = [], list = null;
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.join("<br>")}</p>`); para = []; } };
+  const flushList = () => { if (list) { out.push(`<${list.tag}>${list.items.map(i => `<li>${i}</li>`).join("")}</${list.tag}>`); list = null; } };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m;
+    if (!line.trim()) { flushPara(); flushList(); }
+    else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flushPara(); flushList(); out.push("<hr>"); }
+    else if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      flushPara(); flushList();
+      const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+      i--; out.push(tableHtml(rows, sources));
+    } else if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) {
+      flushPara(); flushList();
+      const level = Math.min(m[1].length + 2, 5);
+      out.push(`<h${level}>${inline(m[2], sources)}</h${level}>`);
+    } else if ((m = /^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$/.exec(line))) {
+      flushPara();
+      const tag = m[1] ? "ul" : "ol";
+      if (!list || list.tag !== tag) { flushList(); list = {tag, items: []}; }
+      list.items.push(inline(m[3], sources));
+    } else { flushList(); para.push(inline(line, sources)); }
+  }
+  flushPara(); flushList();
+  return out.join("");
+}
+
+function codeBlock(code, lang) {
+  const l = lang ? `<span class="lang">${escapeHtml(lang)}</span>` : "";
+  return `<pre class="${lang ? "has-lang" : ""}">${l}<button class="copy" type="button">Copy</button><code>${escapeHtml(code)}</code></pre>`;
+}
+
+function render(text, sources) {
+  const parts = text.split(/```([a-zA-Z0-9_+#.-]*)\n?/);   // [text, lang, code, text, lang, code, ...]
+  let html = "";
+  for (let i = 0; i < parts.length; i += 3) {
+    html += textBlocks(parts[i], sources);
+    if (i + 2 < parts.length) html += codeBlock(parts[i + 2].replace(/\n$/, ""), parts[i + 1]);
+  }
+  return html;
+}
+
+// ---------- Rendering helpers ----------
+function scrollDown() { scroller.scrollTop = scroller.scrollHeight; }
+function typing(label) { return `<div class="typing" role="status"><i></i><i></i><i></i><span>${escapeHtml(label)}</span></div>`; }
+function errorBox(message, retry) { return `<div class="error" role="alert"><span>${escapeHtml(message)}</span>${retry ? `<button type="button" class="retry">Retry</button>` : ""}</div>`; }
+
+function routeBadge(route, reason) {
+  const r = ROUTES[route];
+  return r ? `<span class="route ${route}" title="${escapeHtml(reason || "")}">${r[1]} ${r[0]}</span>` : "";
+}
+
+function renderSources(sources, citationOk, text, grounded) {
+  let html = "";
+  if (!citationOk) {
+    html += `<span class="badge">⚠ ${grounded === false ? "No web sources were found for this answer" : "Citations could not be verified"} - check it yourself</span>`;
+  }
+  const cited = citedNumbers(text);
+  const shown = cited.size ? sources.filter(s => cited.has(s.n)) : sources;
+  if (shown.length) {
+    html += `<div class="sources"><h6>Sources</h6><ol>` + shown.map(s => {
+      const host = hostOf(s.url);
+      return `<li value="${s.n}"><a href="${safeUrl(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.title)}</a>${host && host !== s.title ? ` <small>${escapeHtml(host)}</small>` : ""}</li>`;
+    }).join("") + `</ol></div>`;
+  }
+  return html;
+}
+
+function renderAnalysis(a) {
+  const issues = a.issues || [], smells = a.smells || [], findings = [...issues, ...smells];
+  let html = `<div class="summary">` + (findings.length
+    ? `<span class="pill ${issues.length ? "bad" : "good"}">${issues.length} actionlint issue${issues.length === 1 ? "" : "s"}</span><span class="pill ${smells.length ? "bad" : "good"}">${smells.length} WorkflowTrim smell${smells.length === 1 ? "" : "s"}</span>`
+    : `<span class="pill good">No findings</span>`) + `</div>`;
+  if (findings.length) {
+    html += `<ul class="findings">` + findings.map(f =>
+      `<li><span class="tag">${escapeHtml(f.tool)}</span>${f.smell_id ? `<span class="tag">${escapeHtml(f.smell_id)}</span>` : ""}line ${escapeHtml(f.line)}: ${escapeHtml(f.message)}</li>`).join("") + `</ul>`;
+  }
+  if (a.diff) {
+    html += `<div class="diff" role="region" aria-label="Proposed changes">` + a.diff.replace(/\n$/, "").split("\n").map(line => {
+      const cls = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "";
+      return `<div class="${cls}">${escapeHtml(line)}</div>`;
+    }).join("") + `</div><p>Repaired workflow:</p>` + codeBlock(a.repaired_yaml.replace(/\n$/, ""), "yaml");
+  } else if (a.repair_note) {
+    html += `<p class="note">${escapeHtml(a.repair_note)}</p>`;
+  }
+  return html;
+}
+
+function finalHtml(text, done, analysis) {
+  const sources = (done && done.sources) || [];
+  let html = "";
+  if (analysis) html += renderAnalysis(analysis);
+  html += render(text, sources);
+  if (done && done.notice) html += `<div class="notice">ℹ ${escapeHtml(done.notice)}</div>`;
+  if (done) html += renderSources(sources, done.citation_ok !== false, text, done.grounded);
+  return html;
+}
+
+function addUser(text, fileNames) {
+  const div = document.createElement("div");
+  div.className = "msg user";
+  const files = (fileNames || []).length ? `<div class="chips">${fileNames.map(n => `<span class="file">📎 ${escapeHtml(n)}</span>`).join("")}</div>` : "";
+  const isWorkflow = /^Analyze this workflow:\n```/.test(text);
+  const body = isWorkflow ? codeBlock(text.replace(/^Analyze this workflow:\n```[a-z]*\n/, "").replace(/\n?```\s*$/, ""), "yaml") : textBlocks(text, []);
+  div.innerHTML = `<div class="bubble">${files}<div class="body">${body}</div></div>`;
+  chat.appendChild(div);
+  scrollDown();
+}
+
+function addBot(html, done) {
+  const div = document.createElement("div");
+  div.className = "msg bot";
+  div.innerHTML = `<div class="avatar" aria-hidden="true">DC</div><div class="bubble"><div class="meta">${done ? routeBadge(done.route, done.route_reason) : ""}</div><div class="body">${html}</div><div class="actions"></div></div>`;
+  chat.appendChild(div);
+  scrollDown();
+  return div;
+}
+
+function setBotDone(div, text, done, analysis) {
+  div.querySelector(".meta").innerHTML = done ? routeBadge(done.route, done.route_reason) : "";
+  div.querySelector(".body").innerHTML = finalHtml(text, done, analysis);
+  div.dataset.text = text;
+  div.querySelector(".actions").innerHTML = `<button type="button" class="copy-answer">Copy answer</button>`;
+}
+
+// ---------- Conversations (sidebar) ----------
+function groupLabel(ts) {
+  const days = (Date.now() / 1000 - ts) / 86400;
+  return days < 1 ? "Today" : days < 2 ? "Yesterday" : days < 7 ? "Previous 7 days" : "Older";
+}
+
+async function refreshList() {
+  const list = $("list");
+  try {
+    const res = await fetch("/conversations");
+    const items = (await res.json()).conversations || [];
+    if (!items.length) { list.innerHTML = `<div class="empty-list">No saved chats yet.</div>`; return; }
+    let html = "", last = "";
+    for (const c of items) {
+      const g = groupLabel(c.updated);
+      if (g !== last) { html += `<div class="group">${g}</div>`; last = g; }
+      html += `<div class="conv ${c.id === conversationId ? "active" : ""}" data-id="${escapeHtml(c.id)}"><button type="button" class="open" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</button><button type="button" class="del" aria-label="Delete conversation" title="Delete">✕</button></div>`;
+    }
+    list.innerHTML = html;
+  } catch { list.innerHTML = `<div class="empty-list">Could not load chats.</div>`; }
+}
+
+function showWelcome() {
+  $("title").textContent = "New chat";
+  chat.innerHTML = `<div class="welcome"><h2>How can I help?</h2>
+    <p>Ask anything. DevOps questions are answered from the official GitHub Actions, Docker and AWS docs with citations; current events use web search; code questions get debugging help; attach a PDF, DOCX or code file to ask about it.</p>
+    <div class="cards">${CARDS.map(([k, t]) => `<button type="button" class="card" data-text="${escapeHtml(t)}"><b>${escapeHtml(k)}</b><span>${escapeHtml(t)}</span></button>`).join("")}</div></div>`;
+}
+
+async function openConversation(id) {
+  if (busy) return;
+  const res = await fetch("/conversations/" + encodeURIComponent(id));
+  if (!res.ok) { startNew(); return; }
+  const conv = await res.json();
+  conversationId = id; localStorage.setItem("dc_conversation", id);
+  $("title").textContent = conv.title;
+  chat.innerHTML = "";
+  for (let i = 0; i < conv.messages.length; i++) {
+    const m = conv.messages[i];
+    if (m.role === "user") addUser(m.text, (m.meta.files || []).map(f => f.name));
+    else { const div = addBot("", m.meta); setBotDone(div, m.text, m.meta, m.meta.analysis); }
+  }
+  attached = conv.files.slice(-3).map(f => ({id: f.id, name: f.name, kind: f.kind, status: "ready"}));   // files stay attached to the chat
+  renderAttached();
+  document.body.classList.remove("drawer");
+  scrollDown(); refreshList();
+}
+
+function startNew() {
+  if (busy) return;
+  conversationId = newId(); localStorage.setItem("dc_conversation", conversationId);
+  attached = []; renderAttached(); showWelcome(); refreshList();
+  document.body.classList.remove("drawer");
+  messageBox.focus();
+}
+
+$("list").addEventListener("click", async e => {
+  const row = e.target.closest(".conv");
+  if (!row) return;
+  const id = row.dataset.id;
+  if (e.target.classList.contains("del")) {
+    if (!confirm("Delete this conversation?")) return;
+    await fetch("/conversations/" + encodeURIComponent(id), {method: "DELETE"});
+    if (id === conversationId) startNew(); else refreshList();
+  } else openConversation(id);
+});
+$("new").addEventListener("click", startNew);
+$("menu").addEventListener("click", () => document.body.classList.toggle("drawer"));
+scroller.addEventListener("click", () => document.body.classList.remove("drawer"));
+
+// ---------- Attachments ----------
+function renderAttached() {
+  $("attached").innerHTML = attached.map((f, i) =>
+    `<span class="file ${f.status === "error" ? "err" : ""}" title="${escapeHtml(f.error || f.name)}">${f.status === "uploading" ? "⏳" : f.status === "error" ? "⚠" : "📎"} ${escapeHtml(f.name)}${f.status === "error" ? ` - ${escapeHtml(f.error)}` : ""}<button type="button" data-i="${i}" aria-label="Remove ${escapeHtml(f.name)}">✕</button></span>`).join("");
+}
+$("attached").addEventListener("click", e => {
+  const i = e.target.dataset && e.target.dataset.i;
+  if (i !== undefined) { attached.splice(Number(i), 1); renderAttached(); }
+});
+
+function toBase64(buffer) {
+  let binary = "";
+  const bytes = new Uint8Array(buffer), step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  return btoa(binary);
+}
+
+async function uploadFile(file) {
+  const entry = {name: file.name, status: "uploading"};
+  attached.push(entry); renderAttached();
+  try {
+    if (file.size > MAX_FILE_BYTES) throw new Error("larger than 10 MB");
+    const body = {session_id: conversationId, filename: file.name, content_b64: toBase64(await file.arrayBuffer())};
+    const res = await fetch("/upload", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "upload failed");
+    Object.assign(entry, {id: data.file_id, name: data.name, kind: data.kind, status: "ready"});
+    if (data.truncated) entry.name += " (truncated)";
+  } catch (err) { Object.assign(entry, {status: "error", error: err.message}); }
+  renderAttached();
+}
+
+$("attach").addEventListener("click", () => picker.click());
+picker.addEventListener("change", async () => {
+  const picked = [...picker.files]; picker.value = "";
+  for (const f of picked) {
+    if (attached.filter(a => a.status !== "error").length >= 3) { attached.push({name: f.name, status: "error", error: "max 3 files per message"}); renderAttached(); continue; }
+    await uploadFile(f);
+  }
+});
+for (const evt of ["dragover", "drop"]) document.body.addEventListener(evt, async e => {
+  if (!e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault();
+  if (evt === "drop") for (const f of e.dataTransfer.files) await uploadFile(f);
+});
+
+// ---------- Streaming ----------
+function httpErrorText(status, detail) {
+  if (Array.isArray(detail)) return "Please enter a valid, non-empty message (at most 20,000 characters).";
+  if (status === 413) return "That message is too large.";
+  return String(detail || "Request failed");
+}
+
+async function stream(body, bot) {
+  controller = new AbortController();
+  const res = await fetch("/chat", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body), signal: controller.signal});
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({detail: res.statusText}));
+    bot.querySelector(".body").innerHTML = errorBox(httpErrorText(res.status, err.detail), ![400, 413, 422].includes(res.status));
+    return;
+  }
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  const target = bot.querySelector(".body");
+  let buffer = "", text = "", done = null, started = false;
+  while (true) {
+    const {value, done: finished} = await reader.read();
+    if (finished) break;
+    buffer += decoder.decode(value, {stream: true});
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop();
+    for (const block of blocks) {
+      const ev = /^event: (.*)$/m.exec(block), dt = /^data: (.*)$/m.exec(block);
+      if (!ev || !dt) continue;
+      const data = JSON.parse(dt[1]);
+      if (ev[1] === "delta") { started = true; text += data.text; target.innerHTML = render(text, []); }
+      else if (ev[1] === "done") done = data;
+      else if (ev[1] === "error") { target.innerHTML = errorBox(data.message, true); return; }
+      scrollDown();
+    }
+  }
+  if (!done && !started) { target.innerHTML = errorBox("The server closed the connection without an answer.", true); return; }
+  setBotDone(bot, text, done, done && done.analysis);
+  if (!done) target.insertAdjacentHTML("beforeend", `<span class="badge">⚠ The response was cut off</span>`);
+}
+
+function setBusy(on) {
+  busy = on;
+  sendBtn.textContent = on ? "Stop" : "Send";
+  sendBtn.classList.toggle("stop", on);
+  sendBtn.type = on ? "button" : "submit";
+  $("analyzeBtn").disabled = on;
+}
+
+async function run(body, label) {
+  setBusy(true);
+  lastRequest = {body, label};
+  const bot = addBot(typing(label));
+  let stopped = false;
+  try { await stream(body, bot); }
+  catch (err) {
+    if (err.name === "AbortError") { stopped = true; const t = bot.querySelector(".body"); t.insertAdjacentHTML("beforeend", `<p class="note">Stopped.</p>`); }
+    else bot.querySelector(".body").innerHTML = errorBox("Network error: " + err.message, true);
+  }
+  controller = null; setBusy(false);
+  if (!stopped) {
+    await refreshList();
+    const active = $("list").querySelector(".active .open");
+    if (active) $("title").textContent = active.textContent;
+  }
+  (mode() === "workflow" ? yamlBox : messageBox).focus();
+  scrollDown();
+}
+
+chat.addEventListener("click", e => {
+  const t = e.target;
+  if (t.classList.contains("copy")) {
+    const done = () => { t.textContent = "Copied"; setTimeout(() => { t.textContent = "Copy"; }, 1500); };
+    navigator.clipboard.writeText(t.parentElement.querySelector("code").textContent).then(done, () => { t.textContent = "Press Ctrl+C"; });
+  } else if (t.classList.contains("copy-answer")) {
+    navigator.clipboard.writeText(t.closest(".msg").dataset.text || "").then(() => { t.textContent = "Copied"; setTimeout(() => { t.textContent = "Copy answer"; }, 1500); });
+  } else if (t.closest(".card")) {
+    const text = t.closest(".card").dataset.text;
+    if (text.startsWith("Switch to")) { modeSel.value = "workflow"; applyMode(); } else { messageBox.value = text; autoGrow(); messageBox.focus(); }
+  } else if (t.classList.contains("retry") && lastRequest && !busy) {
+    t.closest(".msg").remove();
+    run(lastRequest.body, lastRequest.label);
+  }
+});
+
+// ---------- Composer ----------
+function mode() { return modeSel.value; }
+function applyMode() {
+  const wf = mode() === "workflow";
+  $("chatRow").hidden = wf; $("yamlRow").hidden = !wf;
+  $("attached").hidden = wf;   // attachments are not sent with a workflow analysis
+  $("hint").textContent = wf ? "Ctrl+Enter to analyze · checks run with actionlint and WorkflowTrim"
+    : "Enter to send · Shift+Enter for a new line · answers can be wrong - check the sources";
+  (wf ? yamlBox : messageBox).focus();
+}
+modeSel.addEventListener("change", applyMode);
+$("example").addEventListener("click", () => { yamlBox.value = EXAMPLE_WORKFLOW; yamlBox.focus(); });
+
+function autoGrow() {
+  messageBox.style.height = "auto";
+  const max = window.innerHeight * 0.4;
+  messageBox.style.height = Math.min(messageBox.scrollHeight, max) + "px";
+  messageBox.style.overflowY = messageBox.scrollHeight > max ? "auto" : "hidden";
+}
+messageBox.addEventListener("input", autoGrow);
+
+sendBtn.addEventListener("click", () => { if (busy && controller) controller.abort(); });
+
+form.addEventListener("submit", e => {
+  e.preventDefault();
+  if (busy) return;
+  const workflow = mode() === "workflow";
+  const input = (workflow ? yamlBox : messageBox).value.trim();
+  if (!input) { (workflow ? yamlBox : messageBox).focus(); return; }
+  if (attached.some(f => f.status === "uploading")) { alert("Please wait for the file upload to finish."); return; }
+  const ready = workflow ? [] : attached.filter(f => f.status === "ready").slice(-3);
+  const welcome = chat.querySelector(".welcome"); if (welcome) welcome.remove();
+  const message = workflow ? "Analyze this workflow:\n```yaml\n" + input + "\n```" : input;
+  addUser(message, ready.map(f => f.name));
+  (workflow ? yamlBox : messageBox).value = ""; autoGrow();
+  // Attachments stay attached to the conversation (follow-up questions keep their context) until removed with ✕.
+  attached = attached.filter(f => f.status === "ready");
+  renderAttached();
+  const label = workflow ? "Running actionlint and WorkflowTrim…" : ready.length ? "Reading your files…" : mode() === "web" ? "Searching the web…" : "Thinking…";
+  run({session_id: conversationId, message, mode: workflow ? "auto" : mode(), file_ids: ready.map(f => f.id)}, label);
+});
+
+messageBox.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+yamlBox.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
+
+// ---------- Start ----------
+(async function init() {
+  showWelcome(); autoGrow();
+  await refreshList();
+  const saved = $("list").querySelector(`.conv[data-id="${CSS.escape(conversationId)}"]`);
+  if (saved) openConversation(conversationId);
+})();
+</script>
+</body>
+</html>

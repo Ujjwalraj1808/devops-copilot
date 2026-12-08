@@ -1,0 +1,310 @@
+"""FastAPI app: the DevOps Copilot assistant API and web UI.
+
+    POST /chat                      SSE stream: routed answer (docs RAG / web search / code / files / general)
+    POST /upload                    attach a PDF, DOCX, text or code file to a conversation
+    GET  /conversations[/{id}]      saved conversations;  DELETE /conversations/{id}
+    POST /analyze                   GitHub Actions workflow analysis (actionlint + WorkflowTrim + diff)
+    GET  /health, GET /             health check, static frontend
+
+Every /chat, /upload and /analyze request ends with one JSON log line (route, latency, status, chunks retrieved,
+citation_ok, tokens when the API reported them). User messages, file contents and the API key are never logged.
+"""
+
+import base64
+import binascii
+import json
+import logging
+import time
+from collections import deque
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Path, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from google.genai import errors as genai_errors
+from pydantic import BaseModel, Field, field_validator
+
+import analyze
+import assistant
+import chat
+import config
+import files
+import retrieval
+import store
+
+log = logging.getLogger("devops_copilot")
+RATE_LIMITED_ROUTES = ("/chat", "/analyze", "/upload")
+ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+MAX_BODY_BYTES = 1024 * 1024  # JSON bodies other than uploads
+MAX_UPLOAD_BODY_BYTES = config.MAX_UPLOAD_BYTES * 4 // 3 + 4096  # base64 overhead
+MAX_FILES_PER_CONVERSATION = 10
+CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
+
+class JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        fields = getattr(record, "fields", None) or {"message": record.getMessage()}
+        return json.dumps({"ts": self.formatTime(record), "level": record.levelname, **fields})
+
+
+def configure_logging() -> None:
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonFormatter())
+    log.handlers = [handler]
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+
+def log_request(route: str, status: int, started: float, stats: dict) -> None:
+    fields = {"route": route, "status": status, "latency_ms": round((time.perf_counter() - started) * 1000), **stats}
+    if "route" in stats:  # the assistant route (docs/web/...) must not overwrite the HTTP route
+        fields["route"], fields["assistant_route"] = route, stats["route"]
+    log.info("request", extra={"fields": fields})
+
+
+class RateLimiter:
+    """Sliding-window limit of RATE_LIMIT_PER_MINUTE requests per client IP."""
+
+    def __init__(self):
+        self._hits: dict[str, deque[float]] = {}
+
+    def allow(self, ip: str, now: float) -> bool:
+        window = self._hits.setdefault(ip, deque())
+        while window and now - window[0] >= 60:
+            window.popleft()
+        if len(window) >= config.RATE_LIMIT_PER_MINUTE:
+            return False
+        window.append(now)
+        return True
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    configure_logging()
+    app.state.retriever = retrieval.Retriever(config.CHROMA_DIR, config.BM25_PATH)
+    app.state.sessions = chat.Sessions()
+    app.state.rate_limiter = RateLimiter()
+    app.state.store = store.ConversationStore(config.ASSISTANT_DB)
+    purged = app.state.store.purge_older_than(config.CONVERSATION_RETENTION_DAYS, time.time())
+    if purged:
+        log.info("purged", extra={"fields": {"conversations_purged": purged}})
+    yield
+
+
+app = FastAPI(title="DevOps Copilot", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    """Body-size limit, per-IP rate limit and security headers."""
+    path = request.url.path
+    limit = MAX_UPLOAD_BODY_BYTES if path == "/upload" else MAX_BODY_BYTES
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        return JSONResponse({"detail": "Request body is too large."}, status_code=413)
+    if path in RATE_LIMITED_ROUTES and not app.state.rate_limiter.allow(request.client.host, time.time()):
+        log_request(path, 429, time.perf_counter(), {})
+        detail = f"Rate limit exceeded: at most {config.RATE_LIMIT_PER_MINUTE} requests per minute per IP. Try again shortly."
+        return JSONResponse({"detail": detail}, status_code=429)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Content-Security-Policy"] = CSP
+    return response
+
+
+class ChatRequest(BaseModel):
+    session_id: str = Field(pattern=ID_PATTERN)
+    message: str = Field(max_length=config.MAX_MESSAGE_CHARS)
+    mode: Literal["auto", "docs", "web", "general", "code"] = "auto"
+    file_ids: list[str] = Field(default_factory=list, max_length=config.MAX_FILES_PER_MESSAGE)
+
+    @field_validator("message")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
+
+class AnalyzeRequest(BaseModel):
+    yaml_text: str = Field(max_length=config.MAX_MESSAGE_CHARS)
+
+    @field_validator("yaml_text")
+    @classmethod
+    def not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
+
+class UploadRequest(BaseModel):
+    session_id: str = Field(pattern=ID_PATTERN)
+    filename: str = Field(min_length=1, max_length=255)
+    content_b64: str = Field(min_length=1, max_length=MAX_UPLOAD_BODY_BYTES)
+
+
+def describe_failure(exc: Exception) -> str:
+    """A safe, actionable message for a failure that happened after the SSE response started."""
+    if isinstance(exc, genai_errors.APIError):
+        code = exc.code or 0
+        if code == 429:
+            return "The Gemini API rate limit or daily quota was reached. Wait a minute, or until the quota resets, then retry."
+        if code in (401, 403):
+            return "Gemini rejected the API key. Replace GEMINI_API_KEY and restart the server."
+        if code >= 500:
+            return f"Gemini is temporarily unavailable (HTTP {code}). Please retry in a moment."
+        return f"Gemini rejected the request (HTTP {code})."
+    return "Response generation failed. Check the server console; if Gemini returned 401, replace GEMINI_API_KEY and restart the server."
+
+
+def sse(events: Iterator[dict], route: str, started: float, stats: dict) -> Iterator[str]:
+    try:
+        for event in events:
+            payload = {k: v for k, v in event.items() if k != "event"}
+            yield f"event: {event['event']}\ndata: {json.dumps(payload)}\n\n"
+    except Exception as e:  # noqa: BLE001 - streaming needs a safe client-visible failure event
+        # Headers are already sent for an SSE response; report a safe, actionable event
+        # instead of silently closing the stream and leaving the UI stuck on its spinner.
+        stats["error"] = f"{type(e).__name__}:{getattr(e, 'code', '')}"
+        log_request(route, 502, started, stats)
+        yield "event: error\ndata: " + json.dumps({"message": describe_failure(e)}) + "\n\n"
+    else:
+        log_request(route, 200, started, stats)
+
+
+def run_analysis(yaml_text: str, started: float) -> dict:
+    try:
+        return analyze.analyze(yaml_text)
+    except ValueError as e:
+        log_request("/analyze", 400, started, {})
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except NotImplementedError as e:
+        log_request("/analyze", 501, started, {})
+        raise HTTPException(status_code=501, detail=str(e)) from e
+    except (FileNotFoundError, RuntimeError) as e:
+        log_request("/analyze", 503, started, {"error": type(e).__name__})
+        raise HTTPException(
+            status_code=503, detail="Workflow analysis is unavailable: actionlint is missing or failed to run."
+        ) from e
+
+
+def analysis_events(result: dict, message: str, stats: dict) -> Iterator[dict]:
+    """Stream the explanation; the done event also carries the tool output for the diff view."""
+    for event in analyze.explain(result, message, app.state.retriever, stats):
+        if event["event"] == "done":
+            event["analysis"] = result
+        yield event
+
+
+@app.get("/")
+def index():
+    # no-cache: browsers revalidate (ETag) so a UI update is picked up instead of a heuristically cached copy
+    return FileResponse(config.STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/chat")
+def post_chat(req: ChatRequest):
+    started = time.perf_counter()
+    stats: dict = {}
+    yaml_text = analyze.extract_yaml(req.message) if req.mode == "auto" else None
+    if yaml_text is not None:
+        stats["route"] = "workflow"
+        state = {"route": "workflow", "route_reason": "workflow YAML detected"}
+        events = analysis_events(run_analysis(yaml_text, started), req.message, stats)
+        events = assistant.persist_events(app.state.store, req.session_id, req.message, events, state)
+    else:
+        events = assistant.run_turn(
+            conversation_id=req.session_id,
+            message=req.message,
+            mode=req.mode,
+            file_ids=req.file_ids,
+            retriever=app.state.retriever,
+            store=app.state.store,
+            stats=stats,
+        )
+    return StreamingResponse(sse(events, "/chat", started, stats), media_type="text/event-stream")
+
+
+@app.post("/upload")
+def post_upload(req: UploadRequest):
+    started = time.perf_counter()
+    conversations: store.ConversationStore = app.state.store
+    if conversations.count_files(req.session_id) >= MAX_FILES_PER_CONVERSATION:
+        log_request("/upload", 400, started, {})
+        raise HTTPException(400, f"At most {MAX_FILES_PER_CONVERSATION} files per conversation. Start a new chat.")
+    try:
+        data = base64.b64decode(req.content_b64, validate=True)
+    except (binascii.Error, ValueError) as e:
+        log_request("/upload", 400, started, {})
+        raise HTTPException(400, "The file content is not valid base64.") from e
+    try:
+        extracted = files.extract(req.filename, data)
+    except files.FileError as e:
+        log_request("/upload", 400, started, {})
+        raise HTTPException(400, str(e)) from e
+    file_id = conversations.add_file(req.session_id, extracted, time.time())
+    log_request("/upload", 200, started, {"file_kind": extracted.kind, "file_chars": extracted.chars})
+    return {
+        "file_id": file_id,
+        "name": extracted.name,
+        "kind": extracted.kind,
+        "chars": extracted.chars,
+        "truncated": extracted.truncated,
+    }
+
+
+@app.get("/conversations")
+def list_conversations():
+    return {"conversations": app.state.store.list_conversations()}
+
+
+@app.get("/conversations/{conversation_id}")
+def get_conversation(conversation_id: str = Path(pattern=ID_PATTERN)):
+    found = app.state.store.get_conversation(conversation_id)
+    if found is None:
+        raise HTTPException(404, "Conversation not found.")
+    return found
+
+
+@app.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str = Path(pattern=ID_PATTERN)):
+    if not app.state.store.delete(conversation_id):
+        raise HTTPException(404, "Conversation not found.")
+    return {"deleted": conversation_id}
+
+
+@app.post("/analyze")
+def post_analyze(req: AnalyzeRequest):
+    started = time.perf_counter()
+    stats: dict = {}
+    result = run_analysis(req.yaml_text, started)
+    explanation = []
+    done: dict = {"sources": [], "citation_ok": True}
+    try:
+        for event in analyze.explain(result, "Analyze this workflow.", app.state.retriever, stats):
+            if event["event"] == "delta":
+                explanation.append(event["text"])
+            else:
+                done = event
+    except Exception as e:  # return a safe message instead of a bare 500
+        stats["error"] = f"{type(e).__name__}:{getattr(e, 'code', '')}"
+        log_request("/analyze", 502, started, stats)
+        raise HTTPException(status_code=502, detail=describe_failure(e)) from e
+    log_request("/analyze", 200, started, stats)
+    return {
+        **result,
+        "explanation": "".join(explanation),
+        "sources": done["sources"],
+        "citation_ok": done["citation_ok"],
+    }

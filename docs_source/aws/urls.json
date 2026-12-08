@@ -1,0 +1,4 @@
+{
+  "ec2/instance-types.md": "https://docs.aws.amazon.com/ec2/latest/instancetypes/",
+  "s3/buckets.md": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingBucket.html"
+}

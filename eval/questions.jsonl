@@ -1,0 +1,35 @@
+{"question": "What is the maximum value for timeout-minutes on a job?", "expected_keywords": ["360"], "expected_source": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"}
+{"question": "How do I cancel in-progress runs of the same workflow when a new push happens?", "expected_keywords": ["cancel-in-progress", "concurrency"], "expected_source": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency"}
+{"question": "How do I run a job only when another job has finished?", "expected_keywords": ["needs"], "expected_source": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"}
+{"question": "How can I trigger a workflow manually from the GitHub UI?", "expected_keywords": ["workflow_dispatch"], "expected_source": "https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow"}
+{"question": "How do I set permissions for the GITHUB_TOKEN in a workflow?", "expected_keywords": ["permissions"], "expected_source": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"}
+{"question": "How do I run a job across multiple versions using a matrix?", "expected_keywords": ["matrix", "strategy"], "expected_source": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/run-job-variations"}
+{"question": "How do I pass data between jobs with artifacts?", "expected_keywords": ["upload-artifact", "download-artifact"], "expected_source": "https://docs.github.com/en/actions/tutorials/store-and-share-data"}
+{"question": "How do I use a secret in a workflow step?", "expected_keywords": ["secrets."], "expected_source": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets"}
+{"question": "How do I run a job inside a Docker container on GitHub Actions?", "expected_keywords": ["container"], "expected_source": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/run-jobs-in-a-container"}
+{"question": "Which events can trigger a workflow when a pull request is opened?", "expected_keywords": ["pull_request"], "expected_source": "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"}
+{"question": "How do I run a workflow on a schedule with cron?", "expected_keywords": ["schedule", "cron"], "expected_source": "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"}
+{"question": "How do I skip a workflow run with a commit message?", "expected_keywords": ["skip ci"], "expected_source": "https://docs.github.com/en/actions/how-tos/manage-workflow-runs/skip-workflow-runs"}
+{"question": "How do I enable debug logging for a workflow run?", "expected_keywords": ["ACTIONS_STEP_DEBUG"], "expected_source": "https://docs.github.com/en/actions/how-tos/monitor-workflows/enable-debug-logging"}
+{"question": "How do I add a self-hosted runner to a repository?", "expected_keywords": ["self-hosted"], "expected_source": "https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners"}
+{"question": "How do I continue a job even when a step fails?", "expected_keywords": ["continue-on-error"], "expected_source": "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"}
+{"question": "What is the difference between COPY and ADD in a Dockerfile?", "expected_keywords": ["COPY", "ADD"], "expected_source": "https://docs.docker.com/reference/dockerfile/"}
+{"question": "How do I add a HEALTHCHECK instruction to a Dockerfile?", "expected_keywords": ["HEALTHCHECK"], "expected_source": "https://docs.docker.com/reference/dockerfile/"}
+{"question": "What is the difference between ENTRYPOINT and CMD?", "expected_keywords": ["ENTRYPOINT", "CMD"], "expected_source": "https://docs.docker.com/reference/dockerfile/"}
+{"question": "How do I use multi-stage builds to make a smaller image?", "expected_keywords": ["--from"], "expected_source": "https://docs.docker.com/build/building/multi-stage/"}
+{"question": "How do I pass a build argument to docker build?", "expected_keywords": ["ARG", "--build-arg"], "expected_source": "https://docs.docker.com/build/building/variables/"}
+{"question": "How do I mount a secret during docker build without baking it into the image?", "expected_keywords": ["--mount=type=secret"], "expected_source": "https://docs.docker.com/build/building/secrets/"}
+{"question": "How do I use the GitHub Actions cache backend for docker buildx?", "expected_keywords": ["type=gha"], "expected_source": "https://docs.docker.com/build/cache/backends/gha/"}
+{"question": "How do I make a Compose service wait until another service is healthy?", "expected_keywords": ["depends_on", "service_healthy"], "expected_source": "https://docs.docker.com/compose/how-tos/startup-order/"}
+{"question": "How do I set environment variables for a service in Compose?", "expected_keywords": ["environment"], "expected_source": "https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/"}
+{"question": "How do Compose services talk to each other over the network?", "expected_keywords": ["network"], "expected_source": "https://docs.docker.com/compose/how-tos/networking/"}
+{"question": "How do I limit the memory a container can use?", "expected_keywords": ["--memory"], "expected_source": "https://docs.docker.com/engine/containers/resource_constraints/"}
+{"question": "How do I create and use a named volume?", "expected_keywords": ["docker volume create"], "expected_source": "https://docs.docker.com/engine/storage/volumes/"}
+{"question": "What is the difference between a bind mount and a volume?", "expected_keywords": ["bind mount"], "expected_source": "https://docs.docker.com/engine/storage/bind-mounts/"}
+{"question": "How do I limit the size of json-file container logs?", "expected_keywords": ["max-size"], "expected_source": "https://docs.docker.com/engine/logging/drivers/json-file/"}
+{"question": "How do I remove unused images, containers and networks?", "expected_keywords": ["docker system prune"], "expected_source": "https://docs.docker.com/engine/manage-resources/pruning/"}
+{"question": "What is the capital of France?", "out_of_docs": true}
+{"question": "How do I configure a Kubernetes HorizontalPodAutoscaler?", "out_of_docs": true}
+{"question": "Write a Terraform module for an S3 bucket with versioning.", "out_of_docs": true}
+{"question": "How much does a t3.micro EC2 instance cost per hour?", "out_of_docs": true}
+{"question": "Which npm package should I use for date formatting in React?", "out_of_docs": true}

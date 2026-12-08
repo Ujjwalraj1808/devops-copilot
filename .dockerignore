@@ -1,0 +1,12 @@
+.venv
+.git
+.fetch_tmp
+__pycache__
+.pytest_cache
+.ruff_cache
+data
+docs_source
+docs
+eval
+tests
+*.md

@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+data/
+.fetch_tmp/
+# Fetched by fetch_docs.sh; AWS docs are added manually and committed.
+docs_source/github_actions/
+docs_source/_github_data/
+docs_source/docker/
+docs_source/_docker_includes/
+
+# Local scratch, secrets and binary docs (added during the modernize pass)
+tmp/
+.env
+*.pdf
+.coverage
+htmlcov/
+coverage.xml
