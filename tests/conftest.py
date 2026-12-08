@@ -1,6 +1,6 @@
 import pytest
 
-from devops_copilot import config, providers
+from devops_copilot import config, gemini, providers
 
 
 @pytest.fixture(autouse=True)
@@ -15,3 +15,4 @@ def hermetic_provider_chain(monkeypatch):
     (whose functions the tests fake). Provider-chain tests set their own chain."""
     monkeypatch.setattr(providers, "_chain", [providers.GeminiProvider()])
     monkeypatch.setattr(providers, "_cooldown_until", {})
+    monkeypatch.setattr(gemini, "_quota_until", {})

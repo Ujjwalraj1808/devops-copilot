@@ -6,11 +6,17 @@ from pathlib import Path
 # Model IDs checked against ai.google.dev docs on 2026-10-18 (both listed there).
 CHAT_MODEL = os.environ.get("CHAT_MODEL") or "gemini-3.8-flash"
 # Tried in order when CHAT_MODEL answers 429/5xx (e.g. "high demand" 503). Comma-separated override: CHAT_FALLBACK_MODELS.
+# Free-tier quota is per model per day: the Flash models allow 20 requests, the Flash-Lite ones 500 (AI Studio rate-limit
+# page, 2026-12-08), so the Lite models keep Gemini answering after the Flash quota is used up.
 CHAT_FALLBACK_MODELS = tuple(
     m.strip()
-    for m in (os.environ.get("CHAT_FALLBACK_MODELS") or "gemini-3.6-flash,gemini-3.5-flash").split(",")
+    for m in (
+        os.environ.get("CHAT_FALLBACK_MODELS") or "gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+    ).split(",")
     if m.strip()
 )
+# A model that answered 429 is tried last until the API's retryDelay has passed (this value when the error has none).
+QUOTA_COOLDOWN_SECONDS = int(os.environ.get("QUOTA_COOLDOWN_SECONDS") or 3600)
 EMBEDDING_MODEL = "gemini-embedding-2"
 
 # --- LLM provider chain (see providers.py). Tried in order; unconfigured ones (no key) are skipped. ---

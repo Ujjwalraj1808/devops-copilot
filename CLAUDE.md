@@ -67,6 +67,12 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   `PORT=8010 docker compose up --build`.
 - Gemini fails fast (`GEMINI_TIMEOUT_SECONDS=25`, `GEMINI_RETRY_ATTEMPTS=1`) and a failed provider is tried last for
   `PROVIDER_COOLDOWN_SECONDS=120`. Measured: 176 s per answer before; 33–78 s while Gemini failed; 4 s with cool-down.
+- Gemini free quota is per model per day (AI Studio rate-limit page, project "Devops Copilot", 2026-12-08): Flash models
+  20 requests/day, Flash-Lite 500, `gemini-embedding-2` 1,000/day and 30K tokens/min. It resets daily (midnight Pacific);
+  it only looked like it "never came back" because 20/day goes fast (rewrite + answer per question, and the old 3 SDK
+  retries). So the fallback list ends with `gemini-3.5-flash-lite,gemini-3.1-flash-lite`, and a 429 parks that model
+  (tried last) for the API's `retryDelay` (`gemini._quota_until`). Verified live: Flash 429 → Lite answered; next
+  call 0.9 s. The user's other key (project "ujjwalraj-portfolio") has its own separate quota.
 - Groq default `qwen/qwen3.8-27b`: same citation result as `openai/gpt-oss-120b` with ~2.4x fewer output tokens
   (gpt-oss spends hidden reasoning tokens), so the free quota lasts longer.
 

@@ -116,3 +116,56 @@ def test_is_retryable_rejects_auth_errors():
     assert gemini.is_retryable(Boom(503))
     assert not gemini.is_retryable(Boom(401))
     assert not gemini.is_retryable(ValueError("x"))
+
+
+class Quota(errors.ClientError):
+    def __init__(self, delay=None):
+        self.code = 429
+        info = [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": f"{delay}s"}] if delay else []
+        self.details = {"error": {"code": 429, "details": [{"@type": "x.QuotaFailure"}, *info]}}
+
+
+def test_retry_delay_reads_retry_info():
+    assert gemini.retry_delay(Quota(60640)) == 60640
+    assert gemini.retry_delay(Quota()) is None
+    assert gemini.retry_delay(Boom(503)) is None
+
+
+def test_a_model_out_of_quota_is_tried_last_until_its_quota_returns(monkeypatch):
+    monkeypatch.setattr(config, "CHAT_MODEL", "a")
+    monkeypatch.setattr(config, "CHAT_FALLBACK_MODELS", ("b", "c"))
+    clock = [1000.0]
+    monkeypatch.setattr(gemini.time, "monotonic", lambda: clock[0])
+    tried = []
+
+    def call(model):
+        tried.append(model)
+        if model == "a":
+            raise Quota(600)
+        return model
+
+    assert gemini.with_fallback(call) == "b"
+    assert gemini.chat_models() == ["b", "c", "a"]
+    assert gemini.with_fallback(call) == "b" and tried == ["a", "b", "b"]  # no wasted call on "a"
+    clock[0] += 601
+    assert gemini.chat_models() == ["a", "b", "c"]
+
+
+def test_overload_errors_do_not_park_a_model(monkeypatch):
+    monkeypatch.setattr(config, "CHAT_MODEL", "a")
+    monkeypatch.setattr(config, "CHAT_FALLBACK_MODELS", ("b",))
+
+    def call(model):
+        if model == "a":
+            raise Boom(503)
+        return model
+
+    assert gemini.with_fallback(call) == "b"
+    assert gemini.chat_models() == ["a", "b"]
+
+
+def test_quota_cooldown_defaults_and_is_capped(monkeypatch):
+    monkeypatch.setattr(gemini.time, "monotonic", lambda: 0.0)
+    gemini._note_quota("a", Quota())
+    gemini._note_quota("b", Quota(10**9))
+    assert gemini._quota_until == {"a": config.QUOTA_COOLDOWN_SECONDS, "b": gemini.MAX_QUOTA_COOLDOWN}

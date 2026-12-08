@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from collections.abc import Iterator
 
 import httpx
@@ -73,9 +74,37 @@ def _describe(exc: Exception) -> str:
     return f"HTTP {code}" if code else type(exc).__name__
 
 
+_quota_until: dict[str, float] = {}  # model -> monotonic time its 429 (quota used up) is expected to clear
+MAX_QUOTA_COOLDOWN = 24 * 3600
+
+
+def retry_delay(exc: Exception) -> float | None:
+    """Seconds from a 429's google.rpc.RetryInfo ("retryDelay": "60640s"), if the error carries one."""
+    details = getattr(exc, "details", None)
+    error = details.get("error", {}) if isinstance(details, dict) else {}
+    items = error.get("details", []) if isinstance(error, dict) else []
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, dict) and str(item.get("@type", "")).endswith("RetryInfo"):
+            try:
+                return float(str(item.get("retryDelay", "")).rstrip("s"))
+            except ValueError:
+                return None
+    return None
+
+
+def _note_quota(model: str, exc: Exception) -> None:
+    """After a 429, try this model last until its quota is expected back, so later requests do not waste a call."""
+    if getattr(exc, "code", None) == 429:
+        delay = min(retry_delay(exc) or config.QUOTA_COOLDOWN_SECONDS, MAX_QUOTA_COOLDOWN)
+        _quota_until[model] = time.monotonic() + delay
+        log.warning("model %s is out of quota; trying it last for %d s", model, delay)
+
+
 def chat_models() -> list[str]:
-    """The configured model first, then the fallbacks (without duplicates)."""
-    return list(dict.fromkeys([config.CHAT_MODEL, *config.CHAT_FALLBACK_MODELS]))
+    """The configured model first, then the fallbacks (without duplicates); models out of quota go last."""
+    models = list(dict.fromkeys([config.CHAT_MODEL, *config.CHAT_FALLBACK_MODELS]))
+    now = time.monotonic()
+    return sorted(models, key=lambda m: _quota_until.get(m, 0) > now)  # stable sort keeps the configured order
 
 
 def with_fallback(call):
@@ -85,6 +114,7 @@ def with_fallback(call):
         try:
             return call(model)
         except FALLBACK_ERRORS as e:
+            _note_quota(model, e)
             if not is_retryable(e) or i == len(models) - 1:
                 raise
             log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])
@@ -136,6 +166,7 @@ def stream(system: str, history: list[dict], message: str, usage: dict) -> Itera
                     usage["output_tokens"] = chunk.usage_metadata.candidates_token_count
             return
         except FALLBACK_ERRORS as e:
+            _note_quota(model, e)
             if started or not is_retryable(e) or i == len(models) - 1:
                 raise
             log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])
