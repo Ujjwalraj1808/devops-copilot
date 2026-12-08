@@ -90,10 +90,12 @@ def test_index_is_revalidated_and_persists_new_conversation_id(client):
     assert 'localStorage.setItem("dc_conversation", conversationId);' in r.text
 
 
-def test_describe_failure_explains_timeouts_and_network_errors():
-    import httpx
+@pytest.mark.parametrize("lib", ["httpx", "httpx2"])
+def test_describe_failure_explains_timeouts_and_network_errors(lib):
+    import importlib
 
     import app
 
-    assert "did not respond in time" in app.describe_failure(httpx.ReadTimeout("t"))
-    assert "network error" in app.describe_failure(httpx.ConnectError("c"))
+    mod = importlib.import_module(lib)
+    assert "did not respond in time" in app.describe_failure(mod.ReadTimeout("t"))
+    assert "network error" in app.describe_failure(mod.ConnectError("c"))

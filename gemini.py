@@ -11,6 +11,17 @@ from google.genai import errors, types
 import config
 
 log = logging.getLogger("devops_copilot.gemini")
+
+# google-genai 2.x sends requests with httpx, 3.x with httpx2 (a fork with its own exception classes). Catch both so a
+# timeout or connection failure moves on to the next model whichever SDK version is installed.
+try:
+    import httpx2
+
+    TRANSPORT_ERRORS: tuple[type[Exception], ...] = (httpx.TransportError, httpx2.TransportError)
+    TIMEOUT_ERRORS: tuple[type[Exception], ...] = (httpx.TimeoutException, httpx2.TimeoutException)
+except ImportError:  # pragma: no cover - only with google-genai 2.x and no httpx2 installed
+    TRANSPORT_ERRORS = (httpx.TransportError,)
+    TIMEOUT_ERRORS = (httpx.TimeoutException,)
 _client = None
 
 
@@ -43,13 +54,14 @@ def to_contents(history: list[dict], message: str) -> list[types.Content]:
 
 
 RETRYABLE_CODES = (429, 500, 502, 503, 504)
+FALLBACK_ERRORS: tuple[type[Exception], ...] = (errors.APIError, *TRANSPORT_ERRORS)
 
 
 def is_retryable(exc: Exception) -> bool:
     """Overload, quota and server errors, plus timeouts and network failures, move on to the next model."""
     if isinstance(exc, errors.APIError):
         return (exc.code or 0) in RETRYABLE_CODES
-    return isinstance(exc, httpx.TransportError)  # includes httpx.TimeoutException
+    return isinstance(exc, TRANSPORT_ERRORS)  # timeouts are transport errors too
 
 
 def _describe(exc: Exception) -> str:
@@ -68,7 +80,7 @@ def with_fallback(call):
     for i, model in enumerate(models):
         try:
             return call(model)
-        except (errors.APIError, httpx.TransportError) as e:
+        except FALLBACK_ERRORS as e:
             if not is_retryable(e) or i == len(models) - 1:
                 raise
             log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])
@@ -119,7 +131,7 @@ def stream(system: str, history: list[dict], message: str, usage: dict) -> Itera
                     usage["prompt_tokens"] = chunk.usage_metadata.prompt_token_count
                     usage["output_tokens"] = chunk.usage_metadata.candidates_token_count
             return
-        except (errors.APIError, httpx.TransportError) as e:
+        except FALLBACK_ERRORS as e:
             if started or not is_retryable(e) or i == len(models) - 1:
                 raise
             log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])

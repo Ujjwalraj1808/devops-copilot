@@ -1,3 +1,5 @@
+import httpx
+import httpx2
 import pytest
 from google.genai import errors
 
@@ -71,9 +73,8 @@ def test_stream_falls_back_only_before_first_text(monkeypatch):
     assert list(gemini.stream("s", [], "m", {})) == ["hi"]
 
 
-def test_with_fallback_moves_on_after_a_timeout(monkeypatch):
-    import httpx
-
+@pytest.mark.parametrize("lib", [httpx, httpx2], ids=["httpx", "httpx2"])
+def test_with_fallback_moves_on_after_a_timeout(monkeypatch, lib):
     monkeypatch.setattr(config, "CHAT_MODEL", "a")
     monkeypatch.setattr(config, "CHAT_FALLBACK_MODELS", ("b",))
     tried = []
@@ -81,16 +82,15 @@ def test_with_fallback_moves_on_after_a_timeout(monkeypatch):
     def call(model):
         tried.append(model)
         if model == "a":
-            raise httpx.ReadTimeout("slow")
+            raise lib.ReadTimeout("slow")
         return "ok"
 
     assert gemini.with_fallback(call) == "ok"
     assert tried == ["a", "b"]
 
 
-def test_stream_falls_back_after_a_timeout_before_any_text(monkeypatch):
-    import httpx
-
+@pytest.mark.parametrize("lib", [httpx, httpx2], ids=["httpx", "httpx2"])
+def test_stream_falls_back_after_a_timeout_before_any_text(monkeypatch, lib):
     monkeypatch.setattr(config, "CHAT_MODEL", "a")
     monkeypatch.setattr(config, "CHAT_FALLBACK_MODELS", ("b",))
 
@@ -101,7 +101,7 @@ def test_stream_falls_back_after_a_timeout_before_any_text(monkeypatch):
     class Models:
         def generate_content_stream(self, model, **_):
             if model == "a":
-                raise httpx.ConnectTimeout("no route")
+                raise lib.ConnectTimeout("no route")
             return iter([Chunk()])
 
     class Client:
@@ -112,9 +112,8 @@ def test_stream_falls_back_after_a_timeout_before_any_text(monkeypatch):
 
 
 def test_is_retryable_rejects_auth_errors():
-    import httpx
-
     assert gemini.is_retryable(httpx.ReadTimeout("t"))
+    assert gemini.is_retryable(httpx2.ConnectError("c"))
     assert gemini.is_retryable(Boom(503))
     assert not gemini.is_retryable(Boom(401))
     assert not gemini.is_retryable(ValueError("x"))

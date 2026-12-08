@@ -21,7 +21,6 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
-import httpx
 from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from google.genai import errors as genai_errors
@@ -32,6 +31,7 @@ import assistant
 import chat
 import config
 import files
+import gemini
 import retrieval
 import store
 
@@ -167,9 +167,9 @@ def describe_failure(exc: Exception) -> str:
         if code >= 500:
             return f"Gemini is temporarily unavailable (HTTP {code}). Please retry in a moment."
         return f"Gemini rejected the request (HTTP {code})."
-    if isinstance(exc, httpx.TimeoutException):
+    if isinstance(exc, gemini.TIMEOUT_ERRORS):
         return "Gemini did not respond in time (all models timed out). Please retry in a moment."
-    if isinstance(exc, httpx.TransportError):
+    if isinstance(exc, gemini.TRANSPORT_ERRORS):
         return "Could not reach the Gemini API (network error). Check the internet connection and retry."
     return "Response generation failed. Check the server console; if Gemini returned 401, replace GEMINI_API_KEY and restart the server."
 
