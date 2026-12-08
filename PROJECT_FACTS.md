@@ -101,7 +101,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 
 | Area | Before | After |
 |---|---|---|
-| Version control | not a git repo | git, 8 commits on `upgrade/modernize` |
+| Version control | not a git repo | git; baseline on `main`, one commit per upgrade step on `upgrade/modernize` |
 | Layout | 14 flat modules in the repo root | `src/devops_copilot/` package |
 | Dependencies | `requirements*.txt`, top level pinned only | `pyproject.toml` + `uv.lock` (all 131 pinned) |
 | LLM providers | Gemini only | Gemini → Groq → Ollama chain with cool-down |
