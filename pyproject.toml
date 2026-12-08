@@ -47,7 +47,7 @@ pythonpath = ["src", "tests"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["src", "eval"]
+files = ["src", "eval", "scripts"]
 mypy_path = "src"
 exclude = ["^tests/", "^tmp/", "^docs_source/", "^data/"]
 ignore_missing_imports = true

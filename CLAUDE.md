@@ -28,6 +28,7 @@ web: `web.search_answer` (Gemini grounding) | code/files/general: `assistant._ll
 
 ## Commands
 ```bash
+python scripts/configure.py                           # keys -> .env (hidden input, live checks, free port)
 uv sync                                               # install (uv: pip install uv; on this PC it is at %APPDATA%\Python\Python312\Scripts\uv.exe)
 uv run uvicorn devops_copilot.app:app --env-file .env # run locally on :8000
 docker compose up --build                             # one-command run (reads .env)
@@ -48,6 +49,8 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   (TypeError etc.) must surface. `usage["provider"]` / `usage["provider_notice"]` flow into stats and the done notice.
 - Tests never hit the network: `conftest.py` pins the chain to Gemini only and fakes `gemini.*` / `providers.*`;
   Groq/Ollama are tested with `httpx.MockTransport`. Tests also use a temp `ASSISTANT_DB`.
+- `scripts/configure.py` is stdlib-only on purpose (runs before any install). Its HTTP checks must send a
+  User-Agent: Groq's Cloudflare blocks urllib's default one with 403 / error 1010 (seen 2026-12-08).
 - Commit after each step; never commit `.env`, `tmp/`, `data/`, PDFs.
 
 ## Decisions (2026-12-08 modernization, branch `upgrade/modernize`)

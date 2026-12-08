@@ -56,11 +56,21 @@ a Gemini key (or when the embedding call fails), docs questions in Auto mode fal
 
 ## Quick start
 
+### Step 1: set up your keys (one command)
+
+```bash
+python scripts/configure.py        # Windows: py scripts\configure.py
+```
+
+It asks for a free [Gemini key](https://aistudio.google.com/apikey) and, optionally, a free
+[Groq key](https://console.groq.com). Keys are hidden while you type, checked live, and saved only to `.env` on your
+computer (git-ignored). It also checks Ollama and picks a free port if 8000 is taken. Re-run it any time to change a
+key. Standard library only: no install needed first.
+
 ### Option A: Docker (one command)
 
 ```bash
-cp .env.example .env          # then put GEMINI_API_KEY (and optionally GROQ_API_KEY) in .env
-docker compose up --build     # http://127.0.0.1:8000  (port taken? PORT=8010 docker compose up --build)
+docker compose up --build     # then open the URL printed by configure.py (http://127.0.0.1:8000 by default)
 ```
 
 The container starts even without a built index (docs answers then fall back to general chat). To build the index
@@ -72,11 +82,10 @@ Requires Python 3.12 and [uv](https://docs.astral.sh/uv/) (`pip install uv`).
 
 ```bash
 uv sync                                                   # creates .venv from uv.lock (exact versions)
-cp .env.example .env                                      # add your keys
-uv run uvicorn devops_copilot.app:app --env-file .env     # http://127.0.0.1:8000
+uv run uvicorn devops_copilot.app:app --env-file .env     # http://127.0.0.1:8000 (keys from step 1)
 ```
 
-Windows PowerShell: `Copy-Item .env.example .env` instead of `cp`. Check it is up:
+Check it is up:
 `curl http://127.0.0.1:8000/health` → `{"status":"ok"}`.
 
 ### Free fallbacks for when Gemini is busy or out of quota

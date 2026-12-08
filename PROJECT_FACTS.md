@@ -53,6 +53,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - Per-IP rate limit, body-size limits, security headers (CSP), JSON request logs without user text or keys
 - `/health` endpoint; app starts without a built index
 - Incremental ingest (only new/changed chunks embedded) with free-tier quota handling
+- One-command key setup (`scripts/configure.py`): hidden input, live key checks, writes `.env`, picks a free port
 - Docker image + Compose one-command run; CI with lint, type check, tests + coverage floor, dependency audit, image
   smoke test, Trivy scan
 
@@ -72,9 +73,9 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 |---|---|---|
 | Application code | 2,900 lines in 21 Python files (661 of them vendored WorkflowTrim) | `wc -l` over `git ls-files 'src/*.py'` |
 | Application code before | 2,519 lines in 17 Python files | same, on commit `a5df2b7` |
-| Test code | 2,099 lines in 15 test files (before: 1,750 lines, 13 files) | `wc -l` over `tests/*.py` |
+| Test code | 2,224 lines in 16 test files (before: 1,750 lines, 13 files) | `wc -l` over `tests/*.py` |
 | Frontend | 644 lines (`static/index.html`) | `wc -l` |
-| Tests | **231 passing** (before: 193) | `uv run pytest` |
+| Tests | **246 passing** (before: 193) | `uv run pytest` |
 | Test suite runtime | 11–32 s (varies run to run; 32 s with coverage) | pytest summary line |
 | Line coverage | **87.6%** (before: 86.5%, same scope) | `pytest --cov`, package code incl. vendored WorkflowTrim, tests and eval excluded; before = 1,366/1,579 statements from the baseline report with eval removed |
 | Lint / type errors | 0 ruff, 0 mypy (mypy not used before; first run found 7 errors, all fixed) | `ruff check`, `ruff format --check`, `mypy` |
@@ -109,12 +110,12 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | google-genai 3.x transport (httpx2) | n/a | handled (timeouts would otherwise bypass the fallback) |
 | Prompts | spread over 4 modules | one `prompts.py`, rules pinned by tests |
 | Missing index | crash at startup | starts, docs fall back to general chat |
-| Tests / coverage | 193 / 86.5% | 231 / 87.6% |
+| Tests / coverage | 193 / 86.5% | 246 / 87.6% |
 | Type checking | none | mypy, 0 errors |
 | Image size | 880 MB | 624 MB |
 | Image CVEs (known) | 10 | 4 (unfixed upstream) |
 | CI | ruff + pytest + docker build | + mypy, actionlint, coverage floor 85%, pip-audit, container smoke test, Trivy, SHA-pinned actions, uv |
-| Config | env vars, no example | `.env.example`, compose reads `.env`, binds 127.0.0.1, configurable port |
+| Config | env vars, set by hand | `scripts/configure.py` (keys checked live, `.env` written), `.env.example`, compose binds 127.0.0.1, configurable port |
 
 ## Drafts (based only on the facts above)
 
@@ -126,7 +127,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
   routed requests straight to the fallback.
 - Cut the Docker image by 29% (880 → 624 MB) and known image vulnerabilities from 10 to 4 by removing unused
   dependencies and pip from a multi-stage, uv-locked build.
-- Raised the test suite from 193 to 231 tests (87.6% coverage) and added CI with mypy, actionlint, pip-audit,
+- Raised the test suite from 193 to 246 tests (87.6% coverage) and added CI with mypy, actionlint, pip-audit,
   container smoke tests and Trivy scanning on SHA-pinned GitHub Actions.
 
 ### LinkedIn post (draft)
@@ -139,7 +140,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 > while Gemini was failing, and in 4 seconds once the failed provider was benched.
 >
 > Also in this round: a 29% smaller Docker image (880 → 624 MB), image CVEs down from 10 to 4, a src/ package with a
-> uv lockfile, 231 tests at 87.6% coverage, and CI with mypy, pip-audit and Trivy.
+> uv lockfile, 246 tests at 87.6% coverage, and CI with mypy, pip-audit and Trivy.
 >
 > Stack: Python, FastAPI, Gemini, Groq, Ollama, ChromaDB, BM25, Docker, GitHub Actions.
 > #DevOps #RAG #LLM #Python #Docker #GitHubActions
