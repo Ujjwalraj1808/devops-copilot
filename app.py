@@ -14,12 +14,14 @@ import base64
 import binascii
 import json
 import logging
+import subprocess
 import time
 from collections import deque
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
+import httpx
 from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from google.genai import errors as genai_errors
@@ -160,6 +162,10 @@ def describe_failure(exc: Exception) -> str:
         if code >= 500:
             return f"Gemini is temporarily unavailable (HTTP {code}). Please retry in a moment."
         return f"Gemini rejected the request (HTTP {code})."
+    if isinstance(exc, httpx.TimeoutException):
+        return "Gemini did not respond in time (all models timed out). Please retry in a moment."
+    if isinstance(exc, httpx.TransportError):
+        return "Could not reach the Gemini API (network error). Check the internet connection and retry."
     return "Response generation failed. Check the server console; if Gemini returned 401, replace GEMINI_API_KEY and restart the server."
 
 
@@ -187,7 +193,7 @@ def run_analysis(yaml_text: str, started: float) -> dict:
     except NotImplementedError as e:
         log_request("/analyze", 501, started, {})
         raise HTTPException(status_code=501, detail=str(e)) from e
-    except (FileNotFoundError, RuntimeError) as e:
+    except (FileNotFoundError, RuntimeError, subprocess.TimeoutExpired) as e:
         log_request("/analyze", 503, started, {"error": type(e).__name__})
         raise HTTPException(
             status_code=503, detail="Workflow analysis is unavailable: actionlint is missing or failed to run."

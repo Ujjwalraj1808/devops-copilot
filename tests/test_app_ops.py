@@ -88,3 +88,12 @@ def test_index_is_revalidated_and_persists_new_conversation_id(client):
     assert r.headers["cache-control"] == "no-cache"
     # a brand-new chat id must be saved immediately so a reload reopens the same conversation
     assert 'localStorage.setItem("dc_conversation", conversationId);' in r.text
+
+
+def test_describe_failure_explains_timeouts_and_network_errors():
+    import httpx
+
+    import app
+
+    assert "did not respond in time" in app.describe_failure(httpx.ReadTimeout("t"))
+    assert "network error" in app.describe_failure(httpx.ConnectError("c"))

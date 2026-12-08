@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import Iterator
 
+import httpx
 from google import genai
 from google.genai import errors, types
 
@@ -19,7 +20,7 @@ def client() -> genai.Client:
         _client = genai.Client(
             api_key=os.environ["GEMINI_API_KEY"],
             http_options=types.HttpOptions(
-                timeout=60_000,
+                timeout=config.GEMINI_TIMEOUT_SECONDS * 1000,
                 retry_options=types.HttpRetryOptions(attempts=3),
             ),
         )
@@ -42,6 +43,18 @@ def to_contents(history: list[dict], message: str) -> list[types.Content]:
 RETRYABLE_CODES = (429, 500, 502, 503, 504)
 
 
+def is_retryable(exc: Exception) -> bool:
+    """Overload, quota and server errors, plus timeouts and network failures, move on to the next model."""
+    if isinstance(exc, errors.APIError):
+        return (exc.code or 0) in RETRYABLE_CODES
+    return isinstance(exc, httpx.TransportError)  # includes httpx.TimeoutException
+
+
+def _describe(exc: Exception) -> str:
+    code = getattr(exc, "code", None)
+    return f"HTTP {code}" if code else type(exc).__name__
+
+
 def chat_models() -> list[str]:
     """The configured model first, then the fallbacks (without duplicates)."""
     return list(dict.fromkeys([config.CHAT_MODEL, *config.CHAT_FALLBACK_MODELS]))
@@ -53,10 +66,10 @@ def with_fallback(call):
     for i, model in enumerate(models):
         try:
             return call(model)
-        except errors.APIError as e:
-            if (e.code or 0) not in RETRYABLE_CODES or i == len(models) - 1:
+        except (errors.APIError, httpx.TransportError) as e:
+            if not is_retryable(e) or i == len(models) - 1:
                 raise
-            log.warning("model %s failed with HTTP %s; falling back to %s", model, e.code, models[i + 1])
+            log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])
 
 
 def generate(system: str, history: list[dict], message: str) -> str:
@@ -104,7 +117,7 @@ def stream(system: str, history: list[dict], message: str, usage: dict) -> Itera
                     usage["prompt_tokens"] = chunk.usage_metadata.prompt_token_count
                     usage["output_tokens"] = chunk.usage_metadata.candidates_token_count
             return
-        except errors.APIError as e:
-            if started or (e.code or 0) not in RETRYABLE_CODES or i == len(models) - 1:
+        except (errors.APIError, httpx.TransportError) as e:
+            if started or not is_retryable(e) or i == len(models) - 1:
                 raise
-            log.warning("model %s failed with HTTP %s; falling back to %s", model, e.code, models[i + 1])
+            log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])

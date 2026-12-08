@@ -69,3 +69,52 @@ def test_stream_falls_back_only_before_first_text(monkeypatch):
 
     monkeypatch.setattr(gemini, "client", lambda: Client())
     assert list(gemini.stream("s", [], "m", {})) == ["hi"]
+
+
+def test_with_fallback_moves_on_after_a_timeout(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(config, "CHAT_MODEL", "a")
+    monkeypatch.setattr(config, "CHAT_FALLBACK_MODELS", ("b",))
+    tried = []
+
+    def call(model):
+        tried.append(model)
+        if model == "a":
+            raise httpx.ReadTimeout("slow")
+        return "ok"
+
+    assert gemini.with_fallback(call) == "ok"
+    assert tried == ["a", "b"]
+
+
+def test_stream_falls_back_after_a_timeout_before_any_text(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(config, "CHAT_MODEL", "a")
+    monkeypatch.setattr(config, "CHAT_FALLBACK_MODELS", ("b",))
+
+    class Chunk:
+        text = "hi"
+        usage_metadata = None
+
+    class Models:
+        def generate_content_stream(self, model, **_):
+            if model == "a":
+                raise httpx.ConnectTimeout("no route")
+            return iter([Chunk()])
+
+    class Client:
+        models = Models()
+
+    monkeypatch.setattr(gemini, "client", lambda: Client())
+    assert list(gemini.stream("sys", [], "q", {})) == ["hi"]
+
+
+def test_is_retryable_rejects_auth_errors():
+    import httpx
+
+    assert gemini.is_retryable(httpx.ReadTimeout("t"))
+    assert gemini.is_retryable(Boom(503))
+    assert not gemini.is_retryable(Boom(401))
+    assert not gemini.is_retryable(ValueError("x"))

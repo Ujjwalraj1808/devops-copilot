@@ -23,6 +23,7 @@ EXPLAIN_PROMPT = (
 )
 NO_FINDINGS = "actionlint and WorkflowTrim found no issues in this workflow."
 NO_SAFE_FIX = "no safe automatic fix"
+ACTIONLINT_TIMEOUT_SECONDS = 30
 FENCE_RE = re.compile(r"```[a-zA-Z]*\n(.*?)```", re.DOTALL)
 WORKFLOW_KEYS_RE = re.compile(r"^on:.*$", re.MULTILINE), re.compile(r"^jobs:.*$", re.MULTILINE)
 
@@ -51,6 +52,7 @@ def run_actionlint(text: str) -> list[dict]:
         capture_output=True,
         text=True,
         check=False,
+        timeout=ACTIONLINT_TIMEOUT_SECONDS,
     )
     if proc.returncode not in (0, 1):  # 0 = clean, 1 = issues found
         raise RuntimeError(f"actionlint failed (exit {proc.returncode}): {proc.stderr.strip()}")

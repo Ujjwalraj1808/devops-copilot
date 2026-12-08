@@ -12,6 +12,8 @@ CHAT_FALLBACK_MODELS = tuple(
     if m.strip()
 )
 EMBEDDING_MODEL = "gemini-embedding-2"
+# Per-request timeout for Gemini calls; a timeout counts like a 503 and moves on to the next fallback model.
+GEMINI_TIMEOUT_SECONDS = int(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 60)
 # Texts per embed_content request. The docs state no per-request cap; confirm on the
 # first real ingest and lower this if the API rejects the request size.
 EMBED_BATCH_SIZE = 100
