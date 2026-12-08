@@ -197,6 +197,9 @@ def test_model_refusal_is_not_flagged_and_lists_no_sources(monkeypatch):
         ("I could not find this in the documentation I have.", True),
         ("Use timeout-minutes [1]. I couldn't find the default.", False),  # cites a source: not a refusal
         ("Use timeout-minutes.", False),
+        ("The provided documentation does not contain the answer.", True),  # seen from Groq on 2026-12-08
+        ("The docs don't cover that.", True),
+        ("Use cache: pip [1]. It does not include poetry.", False),
         ("x" * 400 + " couldn't find it", False),  # long answers are never treated as refusals
     ],
 )

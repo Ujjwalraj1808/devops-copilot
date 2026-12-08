@@ -1,146 +1,184 @@
 # DevOps Copilot
 
+[![CI](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml)
+
 A chatbot that answers GitHub Actions, Docker and AWS questions **only from the official documentation**, with
 verified citations, and analyzes a pasted GitHub Actions workflow with [actionlint](https://github.com/rhysd/actionlint)
-and WorkflowTrim (detect + deterministic repair with a diff).
+and WorkflowTrim (detect + deterministic repair with a diff). It also works as a general assistant (web search, code
+help, questions about attached files), and keeps answering when one LLM provider is busy or out of quota by falling
+back Gemini → Groq → a local Ollama model.
 
-- Hybrid retrieval: Gemini embeddings (ChromaDB) + BM25, merged with Reciprocal Rank Fusion.
-- Every factual sentence carries a `[n]` citation; answers whose citations do not match the retrieved sources are flagged.
-- Questions outside the indexed docs get exactly: *"I couldn't find this in the documentation I have."*
-- Streaming chat UI (Server-Sent Events) with Ask-docs / Analyze-workflow tabs, suggestion chips, loading and error states
-  with retry, Markdown rendering, copy buttons, cited-sources list, dark mode, mobile-friendly.
-- Questions the docs cannot answer get exactly: *"I couldn't find this in the documentation I have."*
+## Features
 
-## Chat modes and the general assistant
-
-The mode selector in the UI (and `mode` in `POST /chat`) supports: **Auto** (smart routing), **DevOps docs only**
-(RAG over the indexed docs with verified citations), **Web search** (Gemini + Google Search grounding, cited sources),
-**Code & debugging**, **General chat**, and **Analyze workflow** (actionlint + WorkflowTrim; pasting a workflow in Auto
-mode also routes there). Conversations are saved in SQLite (`data/assistant.db`, override with `ASSISTANT_DB=<path>`;
-purged after 30 days) and listed in the sidebar. Files (PDF, DOCX, text, code; up to 3 per message, 10 per chat) are
-attached with the paperclip or by drag and drop. Below 760 px width the sidebar becomes a drawer (menu button).
-If Gemini fails (quota, 503, bad key) the chat shows a clear message with a Retry button.
-
-## Launch (quick, Windows PowerShell)
-
-The project folder already contains a built index in `data/` (ChromaDB + BM25), so you do **not** need to re-run ingest to
-start the app.
-
-```powershell
-cd devops-copilot
-.venv\Scripts\activate                     # or: python -m venv .venv; .venv\Scripts\activate; pip install -r requirements-dev.txt
-$env:GEMINI_API_KEY = "<your key>"         # current terminal only; never commit the key
-uvicorn app:app --host 127.0.0.1 --port 8000
-# open http://127.0.0.1:8000   (if port 8000 is taken, use another, e.g. --port 8080)
-```
-
-Check that it is up: `Invoke-RestMethod http://127.0.0.1:8000/health` returns `status: ok`.
-
-## Configuration (environment variables)
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `GEMINI_API_KEY` | (required) | Gemini API key from AI Studio. Read only from the environment; never logged. |
-| `CHAT_MODEL` | `gemini-3.8-flash` | Primary chat model. |
-| `CHAT_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash` | Comma-separated models tried in order when the primary returns 429 or 5xx (for example "503 high demand"). Auth errors (401/403) and other 4xx are not retried. A streamed answer only falls back if no text has been sent yet. |
-| `ASSISTANT_DB` | `data/assistant.db` | SQLite file for conversations and attachments. |
-
-Embeddings always use `gemini-embedding-2` (`config.EMBEDDING_MODEL`); changing it would require re-indexing.
-
-### Troubleshooting Gemini errors
-
-- **503 "This model is currently experiencing high demand"**: a temporary overload on Google's side for that model. The
-  app retries each call 3 times and then switches to `CHAT_FALLBACK_MODELS`. If every model is overloaded, the UI shows
-  a 503 message with Retry.
-- **429 RESOURCE_EXHAUSTED**: your key's per-minute or daily quota is used up. Web search mode uses Google Search
-  grounding, which has its own, smaller free-tier quota. It can be exhausted while plain chat still works. Wait for the
-  reset or enable billing in AI Studio.
-- **401/403**: the key is wrong or revoked; set a new `GEMINI_API_KEY` and restart Uvicorn.
-- To list the models your key can use:
-  `python -c "import os; from google import genai; print([m.name for m in genai.Client(api_key=os.environ['GEMINI_API_KEY']).models.list()])"`
+- **Docs answers with verified citations.** Hybrid retrieval: Gemini embeddings (ChromaDB) + BM25, merged with
+  Reciprocal Rank Fusion. Every factual sentence carries a `[n]` citation; answers whose citations do not match the
+  retrieved sources are flagged. Questions the docs cannot answer get exactly:
+  *"I couldn't find this in the documentation I have."*
+- **Workflow analysis.** Paste a workflow: actionlint issues, WorkflowTrim smells, a safe automatic repair as a diff,
+  and a plain-language explanation.
+- **Chat modes:** Auto (heuristic routing, no extra LLM call), DevOps docs only, Web search (Gemini + Google Search
+  grounding, cited), Code & debugging, General chat, Analyze workflow.
+- **LLM provider chain:** Gemini → Groq → Ollama. A provider that fails before answering (429 quota, 503 overload,
+  timeout, bad key, not running) hands over to the next one, and the UI says which one answered.
+- **Attachments:** PDF, DOCX, text and code (up to 3 per message, 10 per chat), parsed with size/page/zip-bomb limits.
+- **Saved conversations** in SQLite (purged after 30 days), streaming UI over Server-Sent Events, dark mode, mobile layout.
+- **Operations:** per-IP rate limit, body-size limits, security headers (CSP), one JSON log line per request (never the
+  message text or keys), `/health` endpoint, Docker healthcheck.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    subgraph Ingest
+    subgraph Ingest["Ingest (offline)"]
         FD[fetch_docs.sh<br/>sparse clone github/docs, docker/docs] --> IN[ingest.py<br/>render templates, chunk by heading]
         IN --> CH[(ChromaDB<br/>gemini-embedding-2)]
         IN --> BM[(BM25 index)]
     end
-    UI[index.html<br/>SSE stream] -->|POST /chat| API[FastAPI app.py]
-    API -->|workflow pasted| AN[analyze.py<br/>actionlint + WorkflowTrim + diff]
-    API -->|question| RW[rewrite as standalone<br/>question if history]
-    RW --> RT[retrieval.py<br/>vector top10 + BM25 top10 then RRF, top 6]
+    UI[Web UI<br/>SSE stream] -->|POST /chat| API[FastAPI app.py]
+    API --> RO{router.py<br/>heuristics}
+    RO -->|workflow YAML| AN[analyze.py<br/>actionlint + WorkflowTrim + diff]
+    RO -->|docs| RT[retrieval.py<br/>vector top10 + BM25 top10 → RRF top 6]
+    RO -->|web| WS[web.py<br/>Gemini + Google Search grounding]
+    RO -->|code / files / general| PR
     CH --> RT
     BM --> RT
-    RT -->|context| LLM[gemini-3.8-flash + fallbacks<br/>answer with citations]
-    AN -->|tool output| LLM
-    LLM --> CC[citation check] --> UI
+    RT -->|numbered context| PR[providers.py<br/>LLM chain]
+    AN -->|tool output| PR
+    PR --> G[Gemini<br/>3 models, own fallback]
+    PR -.->|busy / quota| GQ[Groq<br/>free key]
+    PR -.->|busy / quota| OL[Ollama<br/>local, no key]
+    PR --> CC[citation check] --> UI
+    API --> DB[(SQLite<br/>conversations, files)]
 ```
 
-## Setup
+Search always uses Gemini embeddings, because the index was built with them; Groq and Ollama only write answers. Without
+a Gemini key (or when the embedding call fails), docs questions in Auto mode fall back to general chat.
 
-Requires Python 3.12, Git and a Gemini API key (`GEMINI_API_KEY`).
+## Quick start
+
+### Option A: Docker (one command)
 
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements-dev.txt                 # includes actionlint for local runs
-export GEMINI_API_KEY=...                           # Windows: setx GEMINI_API_KEY "..."
-
-./fetch_docs.sh          # GitHub Actions + Docker docs into docs_source/ (run in Git Bash on Windows)
-python ingest.py         # embeds new chunks only; re-running adds no duplicates
-uvicorn app:app --reload # http://127.0.0.1:8000
+cp .env.example .env          # then put GEMINI_API_KEY (and optionally GROQ_API_KEY) in .env
+docker compose up --build     # http://127.0.0.1:8000
 ```
 
-On Windows Command Prompt, `setx` applies to new terminals. To use the key in the current terminal too, run
-`set GEMINI_API_KEY=...` there before running `python ingest.py` or Uvicorn.
+The container starts even without a built index (docs answers then fall back to general chat). To build the index
+inside the container: `./fetch_docs.sh && docker compose run --rm copilot python -m devops_copilot.ingest`.
+
+### Option B: local with uv
+
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/) (`pip install uv`).
+
+```bash
+uv sync                                                   # creates .venv from uv.lock (exact versions)
+cp .env.example .env                                      # add your keys
+uv run uvicorn devops_copilot.app:app --env-file .env     # http://127.0.0.1:8000
+```
+
+Windows PowerShell: `Copy-Item .env.example .env` instead of `cp`. Check it is up:
+`curl http://127.0.0.1:8000/health` → `{"status":"ok"}`.
+
+### Free fallbacks for when Gemini is busy or out of quota
+
+- **Ollama (local, no key, no quota):** install from <https://ollama.com>, then `ollama pull llama3.2:3b`. The app finds
+  it at `http://localhost:11434/v1` automatically. On a CPU-only laptop answers are slower than the cloud providers.
+- **Groq (free key, fast):** create a key at <https://console.groq.com> and set `GROQ_API_KEY` in `.env`.
+
+## Configuration
+
+All settings are environment variables (see [.env.example](.env.example)); keys are read only from the environment
+and never logged.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | – | Gemini key (AI Studio). Needed for docs search (embeddings) and web search. |
+| `GROQ_API_KEY` | – | Optional. Enables Groq in the chain. |
+| `LLM_PROVIDERS` | `gemini,groq,ollama` | Order of the chat chain; unconfigured providers are skipped. |
+| `CHAT_MODEL` | `gemini-3.8-flash` | Primary Gemini chat model. |
+| `CHAT_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash` | Gemini models tried on 429/5xx/timeouts before leaving Gemini. |
+| `GEMINI_TIMEOUT_SECONDS` | `25` | Per-request timeout for Gemini calls; a timeout hands over to the next model/provider. |
+| `GEMINI_RETRY_ATTEMPTS` | `1` | SDK retries per Gemini call. Keep 1 with fallbacks; raise to 3 when using Gemini alone. |
+| `GROQ_MODEL` | `qwen/qwen3.8-27b` | Groq model (list yours at `GET https://api.groq.com/openai/v1/models`). |
+| `OLLAMA_MODEL` | `llama3.2:3b` | Local model; must be pulled first. |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Compose sets `http://host.docker.internal:11434/v1`. |
+| `OLLAMA_TIMEOUT_SECONDS` | `300` | Local models on CPU are slow. |
+| `DATA_DIR` / `ASSISTANT_DB` | `data` / `data/assistant.db` | Index and SQLite locations. |
+
+Embeddings always use `gemini-embedding-2` (`config.EMBEDDING_MODEL`); changing it requires re-indexing.
+
+### Troubleshooting
+
+- **503 "high demand"**: temporary overload at Google. The app retries each Gemini model, then the other Gemini
+  models, then Groq and Ollama. If every provider fails, the UI shows the last error with a Retry button.
+- **429 RESOURCE_EXHAUSTED**: the key's per-minute or daily quota is used up (web search grounding has its own, smaller
+  quota). Add `GROQ_API_KEY` or run Ollama so chat keeps working.
+- **401/403**: the key is wrong or revoked; fix `.env` and restart.
+- **"ollama: not reachable"**: Ollama is not running (start the Ollama app) or the model is not pulled.
+
+## Building the docs index
+
+```bash
+./fetch_docs.sh                          # GitHub Actions + Docker docs into docs_source/ (Git Bash on Windows)
+uv run python -m devops_copilot.ingest   # embeds new chunks only; re-running adds no duplicates
+```
 
 AWS docs: put Markdown files under `docs_source/aws/` and map each file to its public URL in
-`docs_source/aws/urls.json` (`{"relative/path.md": "https://docs.aws.amazon.com/..."}`), then run `python ingest.py` again.
+`docs_source/aws/urls.json`, then run ingest again.
 
-Docker: `docker compose up --build` (needs `GEMINI_API_KEY` in the environment or a `.env` file; the index lives in `./data`).
+Ingest sends one embedding request per chunk (~2,200 for all docs). On the Gemini free tier (100 embed requests per
+minute, 1,000 per day) per-minute 429s are retried automatically; when the daily quota runs out, ingest stops cleanly,
+keeps what was embedded and rebuilds BM25 to match, so the app works on a partial index. Re-run later to continue.
 
-Tests and lint: `pytest -v` and `ruff check .` and `ruff format --check .` (LLM and embedding calls are mocked in tests; CI runs all three).
+## Development
 
-### Gemini quota during ingest
+```bash
+uv sync                          # runtime + dev tools
+uv run pytest --cov              # tests (LLM, embedding and HTTP calls are faked) + coverage (floor 85%)
+uv run ruff check . && uv run ruff format --check .
+uv run mypy                      # type check src/ and eval/
+uv run actionlint                # lint the GitHub workflows
+```
 
-Ingest sends one embedding request per chunk (~2,200 for all docs). The Gemini **free tier** allows 100 embed requests per
-minute and 1,000 per day:
+Project layout:
 
-- Per-minute 429s are handled automatically: `ingest.py` waits for the delay the API reports and retries.
-- When the **daily** quota is exhausted, ingest stops with a clear message instead of waiting hours. Everything embedded so
-  far is kept and the BM25 index is rebuilt to match, so the app works on a partial index. Re-run `python ingest.py` later
-  (or after enabling billing in AI Studio) and only the missing chunks are embedded.
+```
+src/devops_copilot/
+  app.py          FastAPI app: routes, SSE, rate limit, security headers, JSON logs
+  router.py       heuristic routing (docs / web / code / files / general)
+  assistant.py    runs a routed turn and saves it
+  chat.py         docs RAG turn: rewrite, retrieve, stream, citation check
+  retrieval.py    hybrid search (Chroma + BM25 + RRF)
+  providers.py    LLM chain: Gemini -> Groq -> Ollama (OpenAI-compatible client)
+  gemini.py       Gemini SDK calls: embeddings, chat, Google Search grounding
+  prompts.py      every system prompt
+  web.py analyze.py files.py store.py ingest.py clean.py config.py errors.py
+  workflowtrim/   vendored WorkflowTrim detector + repair (MIT)
+  static/         single-page UI
+tests/            pytest suite;  eval/  retrieval/answer evaluation
+```
+
+### CI/CD (`.github/workflows/`)
+
+- `ci.yml` (PRs and pushes to `main`): ruff, mypy, actionlint; pytest with an 85% coverage floor; `pip-audit` of the
+  locked dependencies; Docker build, container smoke test against `/health`, Trivy image scan (fixable HIGH/CRITICAL).
+  Third-party actions are pinned to commit SHAs.
+- `eval.yml`: runs the evaluation on pushes to `main` / manually (needs the `GEMINI_API_KEY` secret).
+- `refresh-docs.yml`: weekly docs refresh + ingest (skipped on forks' schedules).
 
 ## WorkflowTrim
 
-`workflowtrim_adapter.py` converts findings from the vendored, MIT-licensed WorkflowTrim detector into the app's API shape.
-The repair path applies WorkflowTrim's YAML, smell-removal, job/step-preservation, and actionlint safety checks before it
-returns a diff. Since the UI has no run-history input for S1, it uses a conservative 10-minute timeout. S4 (path filters)
-and S7 (full clone) remain detect-only, as in WorkflowTrim. Its runtime dependency is pinned in `requirements.txt`.
+`workflowtrim_adapter.py` converts findings from the vendored, MIT-licensed WorkflowTrim detector into the app's API
+shape. The repair path applies WorkflowTrim's YAML, smell-removal, job/step-preservation, and actionlint safety checks
+before it returns a diff. Since the UI has no run-history input for S1, it uses a conservative 10-minute timeout. S4
+(path filters) and S7 (full clone) remain detect-only, as in WorkflowTrim.
 
 ## Evaluation
 
-`eval/questions.jsonl` holds 30 in-docs questions (expected keywords + expected source page) and 5 out-of-docs questions.
-`python eval/run_eval.py` answers them through the real pipeline and writes `eval/results.md`.
-
-| Metric | Value |
-|---|---|
-| Retrieval hit rate (expected source in top 6) | run `eval/run_eval.py` |
-| Answer keyword match | run `eval/run_eval.py` |
-| Correct citations | run `eval/run_eval.py` |
-| Out-of-docs refusal | run `eval/run_eval.py` |
-| Average / P95 latency | run `eval/run_eval.py` |
-
-Measured without the LLM (BM25 half of the retriever only, on the real index): the expected page is in the BM25 top 6 for
-25 of the 30 in-docs questions (83%). The full hybrid numbers need a Gemini key and are produced by the Eval workflow.
-
-Threshold tuning (2026-12-05, real `gemini-embedding-2` query embeddings, index at 1,200 of ~2,200 chunks because of the
-free-tier daily quota): the best-match similarity of the 5 out-of-docs questions was 0.552-0.668, while in-docs questions
-whose pages are indexed scored 0.73-0.87. `SIMILARITY_THRESHOLD` is therefore `0.70`. With the original `0.5`, an
-out-of-docs question ("What is the capital of France?") still reached the LLM. The full `eval/run_eval.py` run (chat answers
-for all 35 questions) has **not** been run yet; re-check the threshold after a complete ingest.
+`eval/questions.jsonl` holds 30 in-docs questions (expected keywords + expected source page) and 5 out-of-docs
+questions. `uv run python eval/run_eval.py` answers them through the real pipeline and writes `eval/results.md`
+(retrieval hit rate, keyword match, citation correctness, refusal rate, latency). The full run needs a Gemini key and
+has **not** been run yet; earlier BM25-only and threshold-tuning notes are in [PROJECT_FACTS.md](PROJECT_FACTS.md).
 
 ## Screenshots
 
@@ -152,27 +190,19 @@ for all 35 questions) has **not** been run yet; re-check the threshold after a c
 |---|---|
 | ![mobile](docs/screenshots/mobile.png) | ![warning](docs/screenshots/citation-warning.png) |
 
-(Screenshots were taken against the real index with the Gemini calls replaced by canned text, before the UI redesign, so
-the layout differs slightly from the current interface.)
+(Screenshots predate the UI redesign and the provider chain; placeholders for fresh ones: `docs/screenshots/`.)
 
-## Operations
+## Deployment
 
-- Per-IP rate limit on `/chat` and `/analyze`: `RATE_LIMIT_PER_MINUTE` in `config.py` (default 20), clear `429` message.
-- One JSON log line per request: route, status, latency, chunks retrieved, citation_ok, token counts when reported.
-  User messages and the API key are never logged.
-- `.github/workflows/ci.yml`: ruff, pytest, docker build on PRs and pushes to `main`.
-- `.github/workflows/eval.yml`: runs the evaluation on pushes to `main` / manually, uploads `eval/results.md` (7 days).
-- `.github/workflows/refresh-docs.yml`: weekly docs refresh + ingest (skipped on forks' schedules).
-- Deployment on EC2: see [DEPLOY.md](DEPLOY.md).
+EC2 + Docker Compose + Caddy (HTTPS): see [DEPLOY.md](DEPLOY.md).
 
 ## Limitations
 
 - Only the fetched folders are indexed: `content/actions` of github/docs; Docker Build, Engine, Compose manuals and the
-  Dockerfile reference. AWS docs must be added by hand.
-- GitHub docs are rendered for the free/pro/team version; Docker docs lose Hugo-only elements (tabs, buttons).
-- The "not found" decision uses one cosine-similarity threshold (`SIMILARITY_THRESHOLD`) that must be tuned with eval results.
-- Sessions and rate limits are in memory: one process, lost on restart.
-- Token counts are approximated as characters / 4 when chunking.
-- Answer latency is dominated by the Gemini API (observed 10-55 s per answer on 2026-12-05, even for tiny prompts).
-- Web search mode depends on the Google Search grounding quota of the API key. On 2026-12-07 that quota was exhausted
-  (429 on every model) while plain chat worked, so live web answers were not re-verified that day.
+  Dockerfile reference. AWS docs must be added by hand. The local index currently holds 1,200 of ~2,200 chunks
+  (free-tier embedding quota).
+- No user authentication: anyone who knows a conversation id can read it. Run it for a single user or a trusted network.
+- Rate limits and docs-chat sessions are in memory: one process, lost on restart.
+- The "not found" decision uses one similarity threshold (`SIMILARITY_THRESHOLD = 0.70`), tuned on a partial index.
+- Answer latency is dominated by the LLM provider; a small local model is slower and follows the citation format less
+  reliably (the citation warning then shows).

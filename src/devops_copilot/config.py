@@ -20,14 +20,19 @@ LLM_PROVIDERS = tuple(
 # Groq: free API key from console.groq.com, OpenAI-compatible endpoint. The model is configurable because Groq's
 # catalogue changes; list yours with GET https://api.groq.com/openai/v1/models.
 GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL") or "https://api.groq.com/openai/v1"
-GROQ_MODEL = os.environ.get("GROQ_MODEL") or "llama-3.3-70b-versatile"
+GROQ_MODEL = os.environ.get("GROQ_MODEL") or "qwen/qwen3.8-27b"
 GROQ_TIMEOUT_SECONDS = int(os.environ.get("GROQ_TIMEOUT_SECONDS") or 60)
 # Ollama: local models, no key, no quota. In Docker use http://host.docker.internal:11434/v1 (set in compose).
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL") or "http://localhost:11434/v1"
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "llama3.2:3b"
 OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS") or 300)  # CPU-only laptops are slow
+# After a provider fails, try it last for this long (it is still tried if everything else fails too).
+PROVIDER_COOLDOWN_SECONDS = int(os.environ.get("PROVIDER_COOLDOWN_SECONDS") or 120)
 # Per-request timeout for Gemini calls; a timeout counts like a 503 and moves on to the next fallback model.
-GEMINI_TIMEOUT_SECONDS = int(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 60)
+GEMINI_TIMEOUT_SECONDS = int(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 25)
+# SDK-level attempts per call. 1 = no hidden retries: an overloaded model hands over at once to the next Gemini model
+# and then to Groq / Ollama (measured 2026-12-08: 3 attempts x 60 s made one answer take 176 s).
+GEMINI_RETRY_ATTEMPTS = int(os.environ.get("GEMINI_RETRY_ATTEMPTS") or 1)
 # Texts per embed_content request. The docs state no per-request cap; confirm on the
 # first real ingest and lower this if the API rejects the request size.
 EMBED_BATCH_SIZE = 100

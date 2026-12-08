@@ -1,0 +1,73 @@
+# CLAUDE.md: DevOps Copilot
+
+Memory for future sessions. Keep it short and true; update it when something here changes.
+
+## Purpose
+Docs-grounded DevOps assistant. Answers GitHub Actions / Docker / AWS questions only from the official docs with
+verified `[n]` citations (hybrid RAG), analyzes pasted GitHub Actions workflows (actionlint + vendored WorkflowTrim,
+with a repair diff), and doubles as a general assistant (web search, code help, file Q&A). FastAPI backend + a
+single-page SSE UI.
+
+## Stack
+Python 3.12 · FastAPI 0.165 / Uvicorn 0.56 · google-genai 3.8 (chat, `gemini-embedding-2`, Google Search grounding) ·
+Groq + Ollama via one OpenAI-compatible httpx client · ChromaDB 1.5.9 (embedded PersistentClient) + rank-bm25 ·
+SQLite (stdlib) · pypdf, PyYAML, ruamel.yaml · actionlint 1.7.12 (binary in the image, `actionlint-py` for dev).
+Tooling: uv (pyproject.toml + uv.lock), ruff (lint + isort + format), mypy, pytest + pytest-cov, pip-audit,
+Docker multi-stage, GitHub Actions, Trivy.
+
+## Layout
+`src/devops_copilot/` is the package (flat modules); `tests/` (pytest, imports `devops_copilot.*`, helpers imported
+across test files, e.g. `from test_chat import FakeGemini`); `eval/` (run_eval.py + questions.jsonl);
+`docs_source/` (fetched docs, mostly git-ignored; `aws/` is committed); `data/` (Chroma index, `bm25.pkl`,
+`assistant.db`; git-ignored, bind-mounted in Docker). `tmp/` is old local scratch: git-ignored, never commit it.
+
+Request flow: `app.py` (`/chat` SSE) → workflow YAML? `analyze.py` : `assistant.run_turn` → `router.route`
+(regex heuristics) → docs: `chat.chat_turn` (rewrite with history → `retrieval.search` → stream → citation check) |
+web: `web.search_answer` (Gemini grounding) | code/files/general: `assistant._llm_events`. All chat text comes from
+`providers.stream/generate` (chain); embeddings and grounding call `gemini.py` directly.
+
+## Commands
+```bash
+uv sync                                               # install (uv: pip install uv; on this PC it is at %APPDATA%\Python\Python312\Scripts\uv.exe)
+uv run uvicorn devops_copilot.app:app --env-file .env # run locally on :8000
+docker compose up --build                             # one-command run (reads .env)
+uv run pytest --cov                                   # tests + coverage (floor 85% in pyproject)
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run actionlint
+./fetch_docs.sh && uv run python -m devops_copilot.ingest   # (re)build the index; incremental
+uv run python eval/run_eval.py                        # full eval; needs GEMINI_API_KEY, costs quota
+```
+
+## Conventions
+- Config only via env vars in `config.py`; secrets only from env/.env (`.env.example` lists all). Never log message
+  text, file contents or keys; logs are one JSON line per request (`app.log_request`).
+- All system prompts live in `prompts.py` (old names like `chat.SYSTEM_PROMPT` are aliases). `tests/test_prompts.py`
+  pins the citation rule, the exact not-found sentence and the injection guard.
+- SSE event contract: `{"event": "delta", "text"}`… then `{"event": "done", "sources", "citation_ok", route, notice?}`
+  or `{"event": "error", "message"}`. The UI shows `done.notice`.
+- Provider chain: fail over only on `providers.FAILOVER_ERRORS` and only before any text was streamed; bugs
+  (TypeError etc.) must surface. `usage["provider"]` / `usage["provider_notice"]` flow into stats and the done notice.
+- Tests never hit the network: `conftest.py` pins the chain to Gemini only and fakes `gemini.*` / `providers.*`;
+  Groq/Ollama are tested with `httpx.MockTransport`. Tests also use a temp `ASSISTANT_DB`.
+- Commit after each step; never commit `.env`, `tmp/`, `data/`, PDFs.
+
+## Decisions (2026-12-08 modernization, branch `upgrade/modernize`)
+- Kept flat modules but moved them into a `src/` package (git mv, history kept); pyproject + uv.lock replace
+  requirements*.txt.
+- Gemini stays the embedding provider (index built with `gemini-embedding-2`; switching means re-indexing). Groq and
+  Ollama are chat-only fallbacks because the user's free Gemini quota/availability was unreliable and they do not want
+  paid keys. Ollama default `llama3.2:3b` fits a 16 GB RAM, CPU-only laptop.
+- google-genai 3.x uses **httpx2**, whose exceptions are not httpx subclasses: `gemini.TRANSPORT_ERRORS` covers both.
+- Docker image drops chromadb's unused `kubernetes`, `onnxruntime`, `tokenizers` (never imported with a
+  PersistentClient + own embeddings) and the base image's pip: 880 MB → 624 MB, image CVEs 10 → 4.
+- Compose binds `127.0.0.1:8000` (reverse proxy in front, see DEPLOY.md) and mounts `docs_source` read-only.
+
+## Known issues / pending
+- chromadb 1.5.9 has 4 advisories (PYSEC-2026-311, -3813, -3814, -3815) with no fixed release. They concern the Chroma
+  HTTP server/auth, which this app never runs; CI ignores exactly these IDs. Re-check on each chromadb release.
+- Local index has 1,200 of ~2,200 chunks (free-tier daily embed quota); finish with another ingest run.
+- `eval/run_eval.py` has never been run end-to-end; `SIMILARITY_THRESHOLD = 0.70` was tuned on the partial index.
+- Gemini primary model often returned 503 on 2026-12-08; one docs answer took 180 s through the Gemini fallbacks.
+  A total time budget across the whole chain is not implemented (each provider has its own timeout).
+- Groq default `qwen/qwen3.8-27b` verified live on 2026-12-08 (`llama-3.3-70b-versatile` was not offered to the key). Groq's catalogue changes; check `GET /openai/v1/models` if Groq calls fail with 404.
+- No auth; in-memory rate limiter and docs sessions (single process).
+- CI has not run on GitHub yet (repo not pushed), so CI duration is unknown.

@@ -226,3 +226,44 @@ def test_describe_failure_for_provider_errors():
     other = app_module.describe_failure(ProviderError("ollama", "not reachable at http://x"))
     assert "out of quota" in quota and "groq: HTTP 429" in quota
     assert "No AI provider could answer" in other and "Ollama is running" in other
+
+
+# --- cool-down ---
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_a_failed_provider_is_tried_last_until_its_cooldown_ends(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(providers.time, "monotonic", clock)
+    monkeypatch.setattr(config, "PROVIDER_COOLDOWN_SECONDS", 120)
+    gem = Scripted("gemini", error=ProviderError("gemini", "HTTP 503", 503))
+    groq = Scripted("groq", deltas=("ok",))
+    monkeypatch.setattr(providers, "_chain", [gem, groq])
+
+    assert list(providers.stream("s", [], "m", {})) == ["ok"] and (gem.calls, groq.calls) == (1, 1)
+    usage: dict = {}
+    assert list(providers.stream("s", [], "m", usage)) == ["ok"]
+    assert (gem.calls, groq.calls) == (1, 2)  # gemini skipped while cooling down
+    assert usage["provider_notice"] == "Gemini was unavailable, so Groq answered this one."
+
+    clock.now += 121
+    gem.error, gem.deltas = None, ("back",)
+    assert list(providers.stream("s", [], "m", {})) == ["back"] and gem.calls == 2
+
+
+def test_cooling_providers_are_still_tried_when_the_rest_fail(monkeypatch):
+    gem = Scripted("gemini", error=ProviderError("gemini", "HTTP 503", 503))
+    groq = Scripted("groq", error=ProviderError("groq", "HTTP 429", 429))
+    monkeypatch.setattr(providers, "_chain", [gem, groq])
+    with pytest.raises(ProviderError):
+        list(providers.stream("s", [], "m", {}))
+    gem.error, gem.deltas = None, ("recovered",)
+    assert list(providers.stream("s", [], "m", {})) == ["recovered"]  # both cooling; gemini still tried
+    assert providers._cooldown_until.get("gemini") is None  # success clears its cool-down

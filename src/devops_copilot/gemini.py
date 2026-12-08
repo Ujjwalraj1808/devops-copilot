@@ -36,7 +36,7 @@ def client() -> genai.Client:
             api_key=key,
             http_options=types.HttpOptions(
                 timeout=config.GEMINI_TIMEOUT_SECONDS * 1000,
-                retry_options=types.HttpRetryOptions(attempts=3),
+                retry_options=types.HttpRetryOptions(attempts=config.GEMINI_RETRY_ATTEMPTS),
             ),
         )
     return _client

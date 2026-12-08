@@ -14,3 +14,4 @@ def hermetic_provider_chain(monkeypatch):
     """Tests never depend on real keys in the environment or on a local Ollama: the chain is Gemini only
     (whose functions the tests fake). Provider-chain tests set their own chain."""
     monkeypatch.setattr(providers, "_chain", [providers.GeminiProvider()])
+    monkeypatch.setattr(providers, "_cooldown_until", {})

@@ -26,7 +26,7 @@ newgrp docker
 ```bash
 git clone https://github.com/<you>/devops-copilot.git
 cd devops-copilot
-echo 'GEMINI_API_KEY=AIza...' > .env   # read by docker compose; never commit this file
+cp .env.example .env && nano .env   # set GEMINI_API_KEY (and optionally GROQ_API_KEY); never commit .env
 chmod 600 .env
 ```
 
@@ -38,10 +38,16 @@ A t3.micro has 1 GB RAM, so build the image and run ingest with swap enabled:
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
 docker compose build
 ./fetch_docs.sh
-docker compose run --rm copilot python ingest.py
+docker compose run --rm copilot python -m devops_copilot.ingest
 ```
 
-`./data` is bind-mounted into the container, so the index survives restarts and rebuilds.
+`./data` is bind-mounted into the container, so the index survives restarts and rebuilds; `./docs_source` is mounted
+read-only so ingest can read the fetched docs. The app also starts without an index (docs questions then fall back to
+general chat).
+
+Free fallback when Gemini is busy or out of quota: set `GROQ_API_KEY` in `.env`. A local Ollama is not practical on a
+t3.micro (1 GB RAM); leave it out there, the chain skips it after a fast connection failure. To drop it entirely, set
+`LLM_PROVIDERS=gemini,groq`.
 
 ## 5. Run
 
@@ -74,4 +80,4 @@ docker compose build
 docker compose up -d
 ```
 
-Refresh the docs with `./fetch_docs.sh && docker compose run --rm copilot python ingest.py`; only new or changed chunks are embedded.
+Refresh the docs with `./fetch_docs.sh && docker compose run --rm copilot python -m devops_copilot.ingest`; only new or changed chunks are embedded.

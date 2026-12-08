@@ -15,6 +15,7 @@ embeddings, and Groq/Ollama have no search grounding.
 import json
 import logging
 import os
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
@@ -179,36 +180,64 @@ def _notice(provider: LLMProvider, first: LLMProvider) -> str:
     return f"{first.label} was unavailable, so {provider.label} answered this one."
 
 
-def stream(system: str, history: list[dict], message: str, usage: dict) -> Iterator[str]:
+# Cool-down ("circuit breaker"): a provider that just failed is tried last for PROVIDER_COOLDOWN_SECONDS, so while
+# Gemini is overloaded or out of quota each request goes straight to the next provider instead of waiting for
+# Gemini's timeouts again. Cooling providers are still tried, last, so nothing is ever skipped outright.
+_cooldown_until: dict[str, float] = {}
+
+
+def _attempt_order() -> list[LLMProvider]:
     providers = chain()
     if not providers:
         raise _no_provider()
-    for i, provider in enumerate(providers):
+    now = time.monotonic()
+    ready = [p for p in providers if _cooldown_until.get(p.name, 0.0) <= now]
+    return ready + [p for p in providers if p not in ready]
+
+
+def _failed(provider: LLMProvider, error: Exception, next_provider: LLMProvider | None) -> None:
+    _cooldown_until[provider.name] = time.monotonic() + config.PROVIDER_COOLDOWN_SECONDS
+    if next_provider is not None:
+        log.warning("provider %s failed (%s); trying %s", provider.name, error, next_provider.name)
+
+
+def _answered(provider: LLMProvider, usage: dict) -> None:
+    _cooldown_until.pop(provider.name, None)
+    usage["provider"] = provider.name
+    first = chain()[0]
+    if provider is not first:
+        usage["provider_notice"] = _notice(provider, first)
+
+
+def stream(system: str, history: list[dict], message: str, usage: dict) -> Iterator[str]:
+    order = _attempt_order()
+    for i, provider in enumerate(order):
+        last = i == len(order) - 1
         started = False
         try:
             for delta in provider.stream(system, history, message, usage):
                 started = True
                 yield delta
         except FAILOVER_ERRORS as e:
-            if started or i == len(providers) - 1:
+            _failed(provider, e, None if started or last else order[i + 1])
+            if started or last:
                 raise
-            log.warning("provider %s failed (%s); trying %s", provider.name, e, providers[i + 1].name)
             continue
-        usage["provider"] = provider.name
-        if i:
-            usage["provider_notice"] = _notice(provider, providers[0])
+        _answered(provider, usage)
         return
 
 
 def generate(system: str, history: list[dict], message: str) -> str:
-    providers = chain()
-    if not providers:
-        raise _no_provider()
-    for i, provider in enumerate(providers):
+    order = _attempt_order()
+    for i, provider in enumerate(order):
+        last = i == len(order) - 1
         try:
-            return provider.generate(system, history, message)
+            text = provider.generate(system, history, message)
         except FAILOVER_ERRORS as e:
-            if i == len(providers) - 1:
+            _failed(provider, e, None if last else order[i + 1])
+            if last:
                 raise
-            log.warning("provider %s failed (%s); trying %s", provider.name, e, providers[i + 1].name)
+            continue
+        _answered(provider, {})
+        return text
     raise _no_provider()  # unreachable: the loop returns or raises

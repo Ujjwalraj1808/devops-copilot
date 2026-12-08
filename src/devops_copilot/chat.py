@@ -15,7 +15,12 @@ NOT_FOUND = "I couldn't find this in the documentation I have."
 HISTORY_LIMIT = 6
 SESSION_TTL_SECONDS = 30 * 60
 CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # [1] and grouped forms like [1, 2, 5]
-REFUSAL_RE = re.compile(r"\b(?:couldn'?t|could not|can'?t|cannot|unable to) find\b", re.IGNORECASE)
+# Models paraphrase the exact NOT_FOUND sentence ("I couldn't find...", "The documentation does not contain...").
+REFUSAL_RE = re.compile(
+    r"\b(?:couldn'?t|could not|can'?t|cannot|unable to) find\b"
+    r"|\b(?:does not|doesn'?t|do not|don'?t) (?:contain|include|cover|mention)\b",
+    re.IGNORECASE,
+)
 
 
 class Sessions:
