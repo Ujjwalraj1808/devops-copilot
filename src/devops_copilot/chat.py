@@ -13,6 +13,14 @@ SYSTEM_PROMPT = prompts.DOCS_SYSTEM
 REWRITE_PROMPT = prompts.REWRITE
 NOT_FOUND = "I couldn't find this in the documentation I have."
 HISTORY_LIMIT = 6
+# A follow-up needs rewriting into a standalone search query only if it is short or points back at the conversation.
+# A long, self-contained question is searched as it is, which saves one LLM call per message.
+REFERS_BACK_RE = re.compile(
+    r"\b(it|its|it's|that|this|these|those|they|them|their|there|same|above|previous|earlier|also|else|instead|"
+    r"another|other|more|then|what about|how about)\b",
+    re.IGNORECASE,
+)
+REWRITE_MAX_WORDS = 6
 SESSION_TTL_SECONDS = 30 * 60
 CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # [1] and grouped forms like [1, 2, 5]
 # Models paraphrase the exact NOT_FOUND sentence ("I couldn't find...", "The documentation does not contain...").
@@ -58,6 +66,10 @@ def is_refusal(answer: str) -> bool:
     return not CITATION_RE.search(answer) and len(answer) < 300 and bool(REFUSAL_RE.search(answer))
 
 
+def needs_rewrite(message: str) -> bool:
+    return len(message.split()) <= REWRITE_MAX_WORDS or bool(REFERS_BACK_RE.search(message))
+
+
 def chat_turn(
     session_id: str,
     message: str,
@@ -73,7 +85,10 @@ def chat_turn(
     """
     now = time.time()
     history = sessions.history(session_id, now)
-    question = providers.generate(REWRITE_PROMPT, history, message) if history else message
+    if history and needs_rewrite(message):
+        question = providers.generate(REWRITE_PROMPT, history, message, light=True)
+    else:
+        question = message
     try:
         chunks = retriever.search(question, gemini.embed_query)
     except providers.FAILOVER_ERRORS as e:

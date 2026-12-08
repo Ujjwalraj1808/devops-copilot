@@ -15,6 +15,9 @@ CHAT_FALLBACK_MODELS = tuple(
     ).split(",")
     if m.strip()
 )
+# Small model for the follow-up rewrite (turning "and the max?" into a standalone question): it is tried first for that
+# call so the rewrite does not spend the main model's 20-a-day free quota.
+REWRITE_MODEL = os.environ.get("REWRITE_MODEL") or "gemini-3.5-flash-lite"
 # A model that answered 429 is tried last until the API's retryDelay has passed (this value when the error has none).
 QUOTA_COOLDOWN_SECONDS = int(os.environ.get("QUOTA_COOLDOWN_SECONDS") or 3600)
 EMBEDDING_MODEL = "gemini-embedding-2"

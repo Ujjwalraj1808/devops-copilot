@@ -106,6 +106,7 @@ and never logged.
 | `LLM_PROVIDERS` | `gemini,groq,ollama` | Order of the chat chain; unconfigured providers are skipped. |
 | `CHAT_MODEL` | `gemini-3.8-flash` | Primary Gemini chat model. |
 | `CHAT_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models tried on 429/5xx/timeouts before leaving Gemini. Free tier: Flash 20 requests/day per model, Flash-Lite 500. |
+| `REWRITE_MODEL` | `gemini-3.5-flash-lite` | Tried first for the follow-up rewrite, so that small call does not spend the main model's quota. |
 | `QUOTA_COOLDOWN_SECONDS` | `3600` | After a 429 a model is tried last for the API's `retryDelay` (or this many seconds when the error has none). |
 | `GEMINI_TIMEOUT_SECONDS` | `25` | Per-request timeout for Gemini calls; a timeout hands over to the next model/provider. |
 | `GEMINI_RETRY_ATTEMPTS` | `1` | SDK retries per Gemini call. Keep 1 with fallbacks; raise to 3 when using Gemini alone. |

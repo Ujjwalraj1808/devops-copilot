@@ -3,6 +3,7 @@
 import logging
 import os
 import time
+from collections import OrderedDict
 from collections.abc import Iterator
 
 import httpx
@@ -43,7 +44,24 @@ def client() -> genai.Client:
     return _client
 
 
+_embed_cache: OrderedDict[str, list[float]] = OrderedDict()
+EMBED_CACHE_SIZE = 256
+
+
 def embed_query(text: str) -> list[float]:
+    """Embed a search query, remembering the last EMBED_CACHE_SIZE queries: asking the same question again (or
+    retrying it) does not spend embedding quota a second time."""
+    if text in _embed_cache:
+        _embed_cache.move_to_end(text)
+        return _embed_cache[text]
+    vector = _embed(text)
+    _embed_cache[text] = vector
+    if len(_embed_cache) > EMBED_CACHE_SIZE:
+        _embed_cache.popitem(last=False)
+    return vector
+
+
+def _embed(text: str) -> list[float]:
     """Embed a search query in the documented gemini-embedding-2 query format."""
     contents = [types.Content(parts=[types.Part(text=f"task: search result | query: {text}")])]
     response = client().models.embed_content(model=config.EMBEDDING_MODEL, contents=contents)
@@ -100,16 +118,18 @@ def _note_quota(model: str, exc: Exception) -> None:
         log.warning("model %s is out of quota; trying it last for %d s", model, delay)
 
 
-def chat_models() -> list[str]:
-    """The configured model first, then the fallbacks (without duplicates); models out of quota go last."""
-    models = list(dict.fromkeys([config.CHAT_MODEL, *config.CHAT_FALLBACK_MODELS]))
+def chat_models(light: bool = False) -> list[str]:
+    """The configured model first (REWRITE_MODEL first when `light`), then the fallbacks, without duplicates; models
+    out of quota go last."""
+    first = [config.REWRITE_MODEL] if light else []
+    models = list(dict.fromkeys([*first, config.CHAT_MODEL, *config.CHAT_FALLBACK_MODELS]))
     now = time.monotonic()
     return sorted(models, key=lambda m: _quota_until.get(m, 0) > now)  # stable sort keeps the configured order
 
 
-def with_fallback(call):
+def with_fallback(call, light: bool = False):
     """Run call(model) on each model in turn; move on only for overload/quota/server errors (429/5xx)."""
-    models = chat_models()
+    models = chat_models(light)
     for i, model in enumerate(models):
         try:
             return call(model)
@@ -120,13 +140,15 @@ def with_fallback(call):
             log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])
 
 
-def generate(system: str, history: list[dict], message: str) -> str:
+def generate(system: str, history: list[dict], message: str, light: bool = False) -> str:
+    """One non-streaming answer. `light` (small tasks like the follow-up rewrite) tries REWRITE_MODEL first."""
     response = with_fallback(
         lambda model: client().models.generate_content(
             model=model,
             contents=to_contents(history, message),
             config=types.GenerateContentConfig(system_instruction=system),
-        )
+        ),
+        light,
     )
     return response.text or ""
 

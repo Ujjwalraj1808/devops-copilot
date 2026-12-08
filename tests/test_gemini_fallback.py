@@ -169,3 +169,23 @@ def test_quota_cooldown_defaults_and_is_capped(monkeypatch):
     gemini._note_quota("a", Quota())
     gemini._note_quota("b", Quota(10**9))
     assert gemini._quota_until == {"a": config.QUOTA_COOLDOWN_SECONDS, "b": gemini.MAX_QUOTA_COOLDOWN}
+
+
+def test_light_calls_try_the_rewrite_model_first(monkeypatch):
+    monkeypatch.setattr(config, "CHAT_MODEL", "a")
+    monkeypatch.setattr(config, "CHAT_FALLBACK_MODELS", ("lite",))
+    monkeypatch.setattr(config, "REWRITE_MODEL", "lite")
+    assert gemini.chat_models() == ["a", "lite"]
+    assert gemini.chat_models(light=True) == ["lite", "a"]
+
+
+def test_embed_query_is_cached(monkeypatch):
+    calls = []
+    monkeypatch.setattr(gemini, "_embed", lambda text: calls.append(text) or [float(len(text))])
+    monkeypatch.setattr(gemini, "EMBED_CACHE_SIZE", 2)
+    assert gemini.embed_query("ab") == [2.0] and gemini.embed_query("ab") == [2.0]
+    assert calls == ["ab"]  # second identical query used no quota
+    gemini.embed_query("c")
+    gemini.embed_query("d")  # evicts "ab" (least recently used)
+    gemini.embed_query("ab")
+    assert calls == ["ab", "c", "d", "ab"]

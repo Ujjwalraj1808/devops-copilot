@@ -72,7 +72,9 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   it only looked like it "never came back" because 20/day goes fast (rewrite + answer per question, and the old 3 SDK
   retries). So the fallback list ends with `gemini-3.5-flash-lite,gemini-3.1-flash-lite`, and a 429 parks that model
   (tried last) for the API's `retryDelay` (`gemini._quota_until`). Verified live: Flash 429 → Lite answered; next
-  call 0.9 s. The user's other key (project "ujjwalraj-portfolio") has its own separate quota.
+  call 0.9 s. Further quota savers: the follow-up rewrite runs only when the message is short (<= 6 words) or
+  refers back (`chat.needs_rewrite`) and tries `REWRITE_MODEL` (Flash-Lite) first (`providers.generate(light=True)`);
+  query embeddings are cached in memory (last 256, `gemini._embed_cache`). The user's other key (project "ujjwalraj-portfolio") has its own separate quota.
 - Groq default `qwen/qwen3.8-27b`: same citation result as `openai/gpt-oss-120b` with ~2.4x fewer output tokens
   (gpt-oss spends hidden reasoning tokens), so the free quota lasts longer.
 

@@ -34,7 +34,7 @@ class FakeGemini:
         monkeypatch.setattr(providers, "generate", self._generate)
         monkeypatch.setattr(providers, "stream", self._stream)
 
-    def _generate(self, system, history, message):
+    def _generate(self, system, history, message, light=False):
         self.calls.append(("generate", system, history, message))
         return self.rewrite
 
@@ -205,3 +205,30 @@ def test_model_refusal_is_not_flagged_and_lists_no_sources(monkeypatch):
 )
 def test_is_refusal(answer, expected):
     assert chat.is_refusal(answer) is expected
+
+
+@pytest.mark.parametrize(
+    ("message", "rewrite"),
+    [
+        ("and the max?", True),  # short follow-up
+        ("can I use it in a reusable workflow as well please?", True),  # points back with "it"
+        ("how do I cache npm dependencies in a GitHub Actions workflow?", False),  # self-contained
+    ],
+)
+def test_rewrite_is_skipped_for_self_contained_questions(monkeypatch, message, rewrite):
+    fake = FakeGemini(monkeypatch)
+    retriever = FakeRetriever(CHUNKS)
+    _, _, sessions = run_turn(retriever, "first question")
+    run_turn(retriever, message, sessions=sessions)
+    assert ("generate" in fake.names()) is rewrite
+    assert retriever.queries[-1] == ("standalone?" if rewrite else message)
+
+
+def test_rewrite_asks_for_the_light_model(monkeypatch):
+    seen = {}
+    FakeGemini(monkeypatch)
+    monkeypatch.setattr(providers, "generate", lambda s, h, m, light=False: seen.setdefault("light", light) and "q")
+    retriever = FakeRetriever(CHUNKS)
+    _, _, sessions = run_turn(retriever, "first question")
+    run_turn(retriever, "and the max?", sessions=sessions)
+    assert seen == {"light": True}

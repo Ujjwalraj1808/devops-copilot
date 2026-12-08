@@ -16,3 +16,4 @@ def hermetic_provider_chain(monkeypatch):
     monkeypatch.setattr(providers, "_chain", [providers.GeminiProvider()])
     monkeypatch.setattr(providers, "_cooldown_until", {})
     monkeypatch.setattr(gemini, "_quota_until", {})
+    monkeypatch.setattr(gemini, "_embed_cache", gemini.OrderedDict())

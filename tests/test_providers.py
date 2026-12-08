@@ -41,7 +41,7 @@ class Scripted:
         if self.error and self.fail_after >= len(self.deltas):
             raise self.error
 
-    def generate(self, system, history, message):
+    def generate(self, system, history, message, light=False):
         self.calls += 1
         if self.error:
             raise self.error

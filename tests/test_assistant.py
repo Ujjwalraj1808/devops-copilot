@@ -36,7 +36,7 @@ class FakeGemini:
         self.answer = answer
         self.web_error = web_error
         monkeypatch.setattr(gemini, "embed_query", lambda text: [1.0])
-        monkeypatch.setattr(providers, "generate", lambda system, history, message: "standalone question?")
+        monkeypatch.setattr(providers, "generate", lambda system, history, message, light=False: "standalone question?")
         monkeypatch.setattr(providers, "stream", self._stream)
         monkeypatch.setattr(gemini, "generate_grounded", self._grounded)
 

@@ -34,7 +34,7 @@ class LLMProvider(Protocol):
 
     def stream(self, system: str, history: list[dict], message: str, usage: dict) -> Iterator[str]: ...
 
-    def generate(self, system: str, history: list[dict], message: str) -> str: ...
+    def generate(self, system: str, history: list[dict], message: str, light: bool = False) -> str: ...
 
 
 class GeminiProvider:
@@ -46,8 +46,8 @@ class GeminiProvider:
     def stream(self, system: str, history: list[dict], message: str, usage: dict) -> Iterator[str]:
         return gemini.stream(system, history, message, usage)
 
-    def generate(self, system: str, history: list[dict], message: str) -> str:
-        return gemini.generate(system, history, message)
+    def generate(self, system: str, history: list[dict], message: str, light: bool = False) -> str:
+        return gemini.generate(system, history, message, light=light)
 
 
 def to_openai_messages(system: str, history: list[dict], message: str) -> list[dict]:
@@ -114,7 +114,8 @@ class OpenAICompatProvider:
         except httpx.HTTPError as e:
             raise self._fail(e) from e
 
-    def generate(self, system: str, history: list[dict], message: str) -> str:
+    def generate(self, system: str, history: list[dict], message: str, light: bool = False) -> str:
+        """`light` only matters for Gemini (which has a smaller model); here the configured model answers."""
         try:
             with self._client() as client:
                 resp = client.post("/chat/completions", json=self._body(system, history, message, False))
@@ -227,12 +228,13 @@ def stream(system: str, history: list[dict], message: str, usage: dict) -> Itera
         return
 
 
-def generate(system: str, history: list[dict], message: str) -> str:
+def generate(system: str, history: list[dict], message: str, light: bool = False) -> str:
+    """Non-streaming answer from the chain. `light=True` marks a small task that a smaller model can do."""
     order = _attempt_order()
     for i, provider in enumerate(order):
         last = i == len(order) - 1
         try:
-            text = provider.generate(system, history, message)
+            text = provider.generate(system, history, message, light=light)
         except FAILOVER_ERRORS as e:
             _failed(provider, e, None if last else order[i + 1])
             if last:
