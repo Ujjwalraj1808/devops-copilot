@@ -144,6 +144,7 @@
   .send { border: 0; background: var(--accent); color: var(--accent-ink); border-radius: 10px; padding: 9px 16px; font-weight: 600; min-height: 38px; }
   .send.stop { background: var(--err); color: #fff; }
   .hint { max-width: 800px; margin: 6px auto 0; font-size: 12px; color: var(--muted); text-align: center; }
+  .hint.queued { color: var(--info-ink); font-weight: 600; }
 
   @media (max-width: 760px) {
     aside { position: fixed; z-index: 20; top: 0; bottom: 0; left: 0; transform: translateX(-100%); transition: transform .2s; width: 82vw; max-width: 320px; }
@@ -227,6 +228,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 let conversationId = localStorage.getItem("dc_conversation") || newId();
 localStorage.setItem("dc_conversation", conversationId);   // a reload reopens the chat that was in progress
 let busy = false, controller = null, lastRequest = null;
+let queued = false;  // Enter pressed while an answer was still streaming: send as soon as it finishes
 let attached = [];   // {id, name, kind, status: "uploading"|"ready"|"error", error}
 
 function newId() { return crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).slice(2) + Date.now().toString(36)); }
@@ -562,6 +564,7 @@ async function run(body, label) {
     else bot.querySelector(".body").innerHTML = errorBox("Network error: " + err.message, true);
   }
   controller = null; setBusy(false);
+  if (queued) { queued = false; showHint(); form.requestSubmit(); return; }
   if (!stopped) {
     await refreshList();
     const active = $("list").querySelector(".active .open");
@@ -593,9 +596,14 @@ function applyMode() {
   const wf = mode() === "workflow";
   $("chatRow").hidden = wf; $("yamlRow").hidden = !wf;
   $("attached").hidden = wf;   // attachments are not sent with a workflow analysis
-  $("hint").textContent = wf ? "Ctrl+Enter to analyze · checks run with actionlint and WorkflowTrim"
-    : "Enter to send · Shift+Enter for a new line · answers can be wrong - check the sources";
+  showHint();
   (wf ? yamlBox : messageBox).focus();
+}
+function showHint(text) {
+  const hint = $("hint");
+  hint.classList.toggle("queued", Boolean(text));
+  hint.textContent = text || (mode() === "workflow" ? "Ctrl+Enter to analyze · checks run with actionlint and WorkflowTrim"
+    : "Enter to send · Shift+Enter for a new line · answers can be wrong - check the sources");
 }
 modeSel.addEventListener("change", applyMode);
 $("example").addEventListener("click", () => { yamlBox.value = EXAMPLE_WORKFLOW; yamlBox.focus(); });
@@ -612,7 +620,13 @@ sendBtn.addEventListener("click", () => { if (busy && controller) controller.abo
 
 form.addEventListener("submit", e => {
   e.preventDefault();
-  if (busy) return;
+  if (busy) {  // previously ignored silently; now the message waits in the box and goes out when the answer ends
+    if ((mode() === "workflow" ? yamlBox : messageBox).value.trim()) {
+      queued = true;
+      showHint("⏳ Queued: your message will be sent when the current answer finishes (or press Stop)");
+    }
+    return;
+  }
   const workflow = mode() === "workflow";
   const input = (workflow ? yamlBox : messageBox).value.trim();
   if (!input) { (workflow ? yamlBox : messageBox).focus(); return; }
