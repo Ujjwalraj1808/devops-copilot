@@ -211,7 +211,7 @@ EC2 + Docker Compose + Caddy (HTTPS): see [DEPLOY.md](DEPLOY.md).
 ## Limitations
 
 - Only the fetched folders are indexed: `content/actions` of github/docs; Docker Build, Engine, Compose manuals and the
-  Dockerfile reference. AWS docs must be added by hand. The local index currently holds 1,200 of ~2,200 chunks
+  Dockerfile reference. AWS docs must be added by hand. The local index currently holds 2,100 of 2,221 chunks
   (free-tier embedding quota).
 - No user authentication: anyone who knows a conversation id can read it. Run it for a single user or a trusted network.
 - Rate limits and docs-chat sessions are in memory: one process, lost on restart.

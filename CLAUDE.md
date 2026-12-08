@@ -81,7 +81,9 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
 ## Known issues / pending
 - chromadb 1.5.9 has 4 advisories (PYSEC-2026-311, -3813, -3814, -3815) with no fixed release. They concern the Chroma
   HTTP server/auth, which this app never runs; CI ignores exactly these IDs. Re-check on each chromadb release.
-- Local index has 1,200 of ~2,200 chunks (free-tier daily embed quota); finish with another ingest run.
+- Local index has 2,100 of 2,221 chunks (docker 1,192, github_actions 908; 2026-12-08). The ingest stopped when the
+  free 1,000/day embed quota ran out; re-run `uv run python -m devops_copilot.ingest` after the reset for the last 121.
+  A full day's quota spent on ingest also leaves none for query embeddings, so docs search falls back until reset.
 - `eval/run_eval.py` has never been run end-to-end; `SIMILARITY_THRESHOLD = 0.70` was tuned on the partial index.
 - On 2026-12-08 Gemini returned 503/timeouts all afternoon and then 429 (free daily quota used up). A total time
   budget across the whole chain is not implemented (each provider has its own timeout).

@@ -61,7 +61,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - User accounts / authentication (anyone with a conversation id can read it)
 - Persistent or multi-process rate limiting and docs sessions (in memory, single process)
 - A total time budget across the whole provider chain (each provider has its own timeout)
-- Full docs index: 1,200 of ~2,200 chunks embedded (free-tier quota)
+- Full docs index: 2,100 of 2,221 chunks embedded (free-tier quota); last 121 pending
 - End-to-end evaluation run (`eval/run_eval.py`) — **never run**
 - CI on GitHub — **not run yet** (repository not pushed)
 - Kubernetes / Terraform / Helm — none in this project
@@ -93,7 +93,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | Groq docs answer (direct) | 3.2 s, citations valid, 4,100 prompt / 187 output tokens (`qwen/qwen3.8-27b`) | one live run through `chat.chat_turn` |
 | Ollama `llama3.2:3b` on this laptop (CPU) | 53 s and 166 s per docs answer; did not follow the citation format | two live requests (server log) |
 | Workflow analysis in Docker | HTTP 200 in 94 s: 2 actionlint issues, 3 WorkflowTrim smells, 16-line repair diff (explained by Ollama) | one live `/analyze` request |
-| Index size | 1,200 chunks in ChromaDB | `collection.count()` |
+| Index size | 2,100 of 2,221 chunks in ChromaDB (docker 1,192, github_actions 908) | `collection.count()` |
 | BM25-only retrieval hit rate | 25 of 30 (83%) | **from the original README, not re-measured** |
 | CI pipeline duration | **not measured** (not pushed yet) | |
 | Full eval (answer accuracy, citation correctness) | **not measured** | |
