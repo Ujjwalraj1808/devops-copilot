@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from devops_copilot import app as app_module
-from devops_copilot import chat, gemini
+from devops_copilot import chat, gemini, providers
 
 CHUNKS = [
     {"id": "c1", "score": 1.0, "text": "Set timeout-minutes to limit a job.", "source": "github_actions",
@@ -31,8 +31,8 @@ class FakeGemini:
         self.calls = []
         self.answer, self.rewrite = answer, rewrite
         monkeypatch.setattr(gemini, "embed_query", lambda text: self.calls.append(("embed", text)) or [1.0])
-        monkeypatch.setattr(gemini, "generate", self._generate)
-        monkeypatch.setattr(gemini, "stream", self._stream)
+        monkeypatch.setattr(providers, "generate", self._generate)
+        monkeypatch.setattr(providers, "stream", self._stream)
 
     def _generate(self, system, history, message):
         self.calls.append(("generate", system, history, message))

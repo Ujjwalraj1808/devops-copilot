@@ -27,6 +27,7 @@ from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field, field_validator
 
 from devops_copilot import analyze, assistant, chat, config, files, gemini, retrieval, store
+from devops_copilot.errors import ProviderError
 
 log = logging.getLogger("devops_copilot")
 RATE_LIMITED_ROUTES = ("/chat", "/analyze", "/upload")
@@ -160,6 +161,10 @@ def describe_failure(exc: Exception) -> str:
         if code >= 500:
             return f"Gemini is temporarily unavailable (HTTP {code}). Please retry in a moment."
         return f"Gemini rejected the request (HTTP {code})."
+    if isinstance(exc, ProviderError):
+        if exc.code == 429:
+            return f"Every configured AI provider is out of quota or rate-limited (last: {exc}). Retry later, or add GROQ_API_KEY / run Ollama as a fallback."
+        return f"No AI provider could answer (last: {exc}). Retry, or check GEMINI_API_KEY / GROQ_API_KEY and that Ollama is running."
     if isinstance(exc, gemini.TIMEOUT_ERRORS):
         return "Gemini did not respond in time (all models timed out). Please retry in a moment."
     if isinstance(exc, gemini.TRANSPORT_ERRORS):
@@ -171,6 +176,8 @@ def sse(events: Iterator[dict], route: str, started: float, stats: dict) -> Iter
     try:
         for event in events:
             payload = {k: v for k, v in event.items() if k != "event"}
+            if event["event"] == "done" and stats.get("provider_notice"):  # a fallback provider answered
+                payload["notice"] = " ".join(filter(None, [payload.get("notice"), stats["provider_notice"]]))
             yield f"event: {event['event']}\ndata: {json.dumps(payload)}\n\n"
     except Exception as e:  # noqa: BLE001 - streaming needs a safe client-visible failure event
         # Headers are already sent for an SSE response; report a safe, actionable event

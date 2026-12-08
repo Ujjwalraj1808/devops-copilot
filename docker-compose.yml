@@ -8,10 +8,16 @@ services:
       - path: .env
         required: false
     environment:
-      GEMINI_API_KEY: ${GEMINI_API_KEY:?set GEMINI_API_KEY in the environment or a .env file (see .env.example)}
+      # Pass-throughs from the shell (or .env). Gemini powers docs search and web search; chat falls back to
+      # Groq and then to a local Ollama when Gemini is busy or out of quota (see .env.example).
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # reach Ollama running on the host (Linux; Docker Desktop has it built in)
     volumes:
       - ./data:/app/data
-      - ./docs_source:/app/docs_source:ro  # read by `docker compose run --rm copilot python -m devops_copilot.ingest`
+      - ./docs_source:/app/docs_source:ro # read by `docker compose run --rm copilot python -m devops_copilot.ingest`
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]

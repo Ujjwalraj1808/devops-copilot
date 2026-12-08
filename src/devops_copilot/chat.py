@@ -1,10 +1,13 @@
 """Chat logic: sessions, question rewriting, retrieval, streamed answer, citation check."""
 
+import logging
 import re
 import time
 from collections.abc import Callable, Iterator
 
-from devops_copilot import gemini, prompts, retrieval
+from devops_copilot import gemini, prompts, providers, retrieval
+
+log = logging.getLogger("devops_copilot")
 
 SYSTEM_PROMPT = prompts.DOCS_SYSTEM
 REWRITE_PROMPT = prompts.REWRITE
@@ -65,8 +68,17 @@ def chat_turn(
     """
     now = time.time()
     history = sessions.history(session_id, now)
-    question = gemini.generate(REWRITE_PROMPT, history, message) if history else message
-    chunks = retriever.search(question, gemini.embed_query)
+    question = providers.generate(REWRITE_PROMPT, history, message) if history else message
+    try:
+        chunks = retriever.search(question, gemini.embed_query)
+    except providers.FAILOVER_ERRORS as e:
+        # Search needs a Gemini embedding (the index was built with one). Without it, answer via the fallback
+        # (web / general chat on the provider chain) when there is one; strict docs mode reports the failure.
+        if no_docs is None:
+            raise
+        log.warning("docs search unavailable (%s); using the fallback route", e)
+        stats["docs_search_error"] = type(e).__name__
+        chunks = []
     stats["chunks_retrieved"] = len(chunks)
 
     if not chunks and no_docs is not None:
@@ -79,7 +91,7 @@ def chat_turn(
         usage: dict = {}
         prompt = f"CONTEXT:\n{build_context(chunks)}\n\nQUESTION: {message}"
         parts = []
-        for delta in gemini.stream(SYSTEM_PROMPT, history, prompt, usage):
+        for delta in providers.stream(SYSTEM_PROMPT, history, prompt, usage):
             parts.append(delta)
             yield {"event": "delta", "text": delta}
         answer = "".join(parts)

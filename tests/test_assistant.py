@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from test_files import make_docx, make_pdf
 
 from devops_copilot import app as app_module
-from devops_copilot import assistant, chat, files, gemini, store
+from devops_copilot import assistant, chat, files, gemini, providers, store
 
 CHUNKS = [
     {
@@ -36,8 +36,8 @@ class FakeGemini:
         self.answer = answer
         self.web_error = web_error
         monkeypatch.setattr(gemini, "embed_query", lambda text: [1.0])
-        monkeypatch.setattr(gemini, "generate", lambda system, history, message: "standalone question?")
-        monkeypatch.setattr(gemini, "stream", self._stream)
+        monkeypatch.setattr(providers, "generate", lambda system, history, message: "standalone question?")
+        monkeypatch.setattr(providers, "stream", self._stream)
         monkeypatch.setattr(gemini, "generate_grounded", self._grounded)
 
     def _stream(self, system, history, message, usage):
@@ -182,7 +182,7 @@ def test_docs_mode_ignores_attachments_with_a_notice(monkeypatch, db):
 
 
 def test_empty_model_output_gets_a_message(monkeypatch, db):
-    monkeypatch.setattr(gemini, "stream", lambda *a: iter(()))
+    monkeypatch.setattr(providers, "stream", lambda *a: iter(()))
     events, _ = turn(db, "hello")
     assert text_of(events) == assistant.EMPTY_ANSWER
 

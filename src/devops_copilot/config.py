@@ -12,6 +12,20 @@ CHAT_FALLBACK_MODELS = tuple(
     if m.strip()
 )
 EMBEDDING_MODEL = "gemini-embedding-2"
+
+# --- LLM provider chain (see providers.py). Tried in order; unconfigured ones (no key) are skipped. ---
+LLM_PROVIDERS = tuple(
+    p.strip().lower() for p in (os.environ.get("LLM_PROVIDERS") or "gemini,groq,ollama").split(",") if p.strip()
+)
+# Groq: free API key from console.groq.com, OpenAI-compatible endpoint. The model is configurable because Groq's
+# catalogue changes; list yours with GET https://api.groq.com/openai/v1/models.
+GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL") or "https://api.groq.com/openai/v1"
+GROQ_MODEL = os.environ.get("GROQ_MODEL") or "llama-3.3-70b-versatile"
+GROQ_TIMEOUT_SECONDS = int(os.environ.get("GROQ_TIMEOUT_SECONDS") or 60)
+# Ollama: local models, no key, no quota. In Docker use http://host.docker.internal:11434/v1 (set in compose).
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL") or "http://localhost:11434/v1"
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "llama3.2:3b"
+OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS") or 300)  # CPU-only laptops are slow
 # Per-request timeout for Gemini calls; a timeout counts like a 503 and moves on to the next fallback model.
 GEMINI_TIMEOUT_SECONDS = int(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 60)
 # Texts per embed_content request. The docs state no per-request cap; confirm on the
@@ -25,7 +39,7 @@ AWS_URLS_FILE = "urls.json"  # inside DOCS_DIR/aws: {"relative/path.md": "https:
 
 STATIC_DIR = Path(__file__).parent / "static"
 RATE_LIMIT_PER_MINUTE = 20  # per client IP, on /chat and /analyze
-DATA_DIR = Path("data")
+DATA_DIR = Path(os.environ.get("DATA_DIR") or "data")
 CHROMA_DIR = DATA_DIR / "chroma"
 BM25_PATH = DATA_DIR / "bm25.pkl"
 COLLECTION = "docs"

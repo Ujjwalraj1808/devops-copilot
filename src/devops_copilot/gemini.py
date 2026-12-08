@@ -9,6 +9,7 @@ from google import genai
 from google.genai import errors, types
 
 from devops_copilot import config
+from devops_copilot.errors import ProviderError
 
 log = logging.getLogger("devops_copilot.gemini")
 
@@ -28,8 +29,11 @@ _client = None
 def client() -> genai.Client:
     global _client
     if _client is None:
+        key = os.environ.get("GEMINI_API_KEY")
+        if not key:
+            raise ProviderError("gemini", "GEMINI_API_KEY is not set")
         _client = genai.Client(
-            api_key=os.environ["GEMINI_API_KEY"],
+            api_key=key,
             http_options=types.HttpOptions(
                 timeout=config.GEMINI_TIMEOUT_SECONDS * 1000,
                 retry_options=types.HttpRetryOptions(attempts=3),

@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from devops_copilot import chat, gemini, prompts, retrieval, router, web
+from devops_copilot import chat, prompts, providers, retrieval, router, web
 from devops_copilot import files as files_module
 from devops_copilot import store as store_module
 
@@ -32,7 +32,7 @@ WEB_DOWN_NOTICE = "Web search was unavailable, so this answer comes from the mod
 def _llm_events(system: str, history: list[dict], prompt: str, stats: dict) -> Iterator[dict]:
     usage: dict = {}
     produced = False
-    for delta in gemini.stream(system, history, prompt, usage):
+    for delta in providers.stream(system, history, prompt, usage):
         produced = True
         yield {"event": "delta", "text": delta}
     if not produced:

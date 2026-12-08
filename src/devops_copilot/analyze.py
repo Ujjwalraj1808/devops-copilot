@@ -8,7 +8,7 @@ from collections.abc import Iterator
 
 import yaml
 
-from devops_copilot import chat, gemini, prompts, retrieval
+from devops_copilot import chat, gemini, prompts, providers, retrieval
 from devops_copilot import workflowtrim_adapter as workflowtrim
 
 EXPLAIN_PROMPT = prompts.WORKFLOW_EXPLAIN
@@ -82,13 +82,17 @@ def explain(result: dict, message: str, retriever: retrieval.Retriever, stats: d
         return
 
     query = " ".join(f["message"] for f in findings)[:500] or "GitHub Actions workflow repair"
-    chunks = retriever.search(query, gemini.embed_query)
+    try:
+        chunks = retriever.search(query, gemini.embed_query)
+    except providers.FAILOVER_ERRORS:  # no Gemini embedding: explain the tool output without doc citations
+        stats["docs_search_error"] = "unavailable"
+        chunks = []
     stats["chunks_retrieved"] = len(chunks)
     tool_output = json.dumps({k: v for k, v in result.items() if k != "repaired_yaml"}, indent=1)
     prompt = f"CONTEXT:\n{chat.build_context(chunks)}\n\nTOOL OUTPUT:\n{tool_output}\n\nUSER MESSAGE: {message}"
     usage: dict = {}
     parts = []
-    for delta in gemini.stream(EXPLAIN_PROMPT, [], prompt, usage):
+    for delta in providers.stream(EXPLAIN_PROMPT, [], prompt, usage):
         parts.append(delta)
         yield {"event": "delta", "text": delta}
     citation_ok = chat.check_citations("".join(parts), len(chunks)) if chunks else True
