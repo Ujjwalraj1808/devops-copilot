@@ -4,7 +4,7 @@ from pathlib import Path
 
 from test_chat import CHUNKS, FakeGemini, FakeRetriever
 
-import chat
+from devops_copilot import chat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
 import run_eval

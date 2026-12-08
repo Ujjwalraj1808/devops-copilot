@@ -4,8 +4,7 @@ import re
 import time
 from collections.abc import Callable, Iterator
 
-import gemini
-import retrieval
+from devops_copilot import gemini, retrieval
 
 SYSTEM_PROMPT = (
     "You are DevOps Copilot. Answer ONLY from the numbered CONTEXT sources. End every factual sentence "

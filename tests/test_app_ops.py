@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_chat import CHUNKS, FakeGemini, FakeRetriever
 
-import app as app_module
-import config
+from devops_copilot import app as app_module
+from devops_copilot import config
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ def test_index_is_revalidated_and_persists_new_conversation_id(client):
 def test_describe_failure_explains_timeouts_and_network_errors(lib):
     import importlib
 
-    import app
+    from devops_copilot import app
 
     mod = importlib.import_module(lib)
     assert "did not respond in time" in app.describe_failure(mod.ReadTimeout("t"))

@@ -1,7 +1,6 @@
 from google.genai import types
 
-import gemini
-import web
+from devops_copilot import gemini, web
 
 
 def grounded_response(text, pages, supports, usage=None):

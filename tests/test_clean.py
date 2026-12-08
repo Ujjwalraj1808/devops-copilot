@@ -1,6 +1,6 @@
 import pytest
 
-import clean
+from devops_copilot import clean
 
 
 @pytest.fixture

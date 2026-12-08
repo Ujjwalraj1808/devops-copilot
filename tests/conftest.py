@@ -1,6 +1,6 @@
 import pytest
 
-import config
+from devops_copilot import config
 
 
 @pytest.fixture(autouse=True)

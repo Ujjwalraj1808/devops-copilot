@@ -28,7 +28,7 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.util import load_yaml_guess_indent
 
-from workflowtrim.rules import SETUP_ACTIONS, cancels, detect
+from devops_copilot.workflowtrim.rules import SETUP_ACTIONS, cancels, detect
 
 RETENTION_DAYS = 7
 CANCEL_PR_ONLY = "${{ github.event_name == 'pull_request' }}"

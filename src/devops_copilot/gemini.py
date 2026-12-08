@@ -8,7 +8,7 @@ import httpx
 from google import genai
 from google.genai import errors, types
 
-import config
+from devops_copilot import config
 
 log = logging.getLogger("devops_copilot.gemini")
 

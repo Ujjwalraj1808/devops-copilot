@@ -5,8 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import config
-import ingest
+from devops_copilot import config, ingest
 
 SAMPLE = {
     "github_actions/index.md": "---\ntitle: GitHub Actions documentation\n---\nAutomate your workflows.\n",

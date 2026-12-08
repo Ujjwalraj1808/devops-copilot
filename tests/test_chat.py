@@ -3,9 +3,8 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
-import chat
-import gemini
+from devops_copilot import app as app_module
+from devops_copilot import chat, gemini
 
 CHUNKS = [
     {"id": "c1", "score": 1.0, "text": "Set timeout-minutes to limit a job.", "source": "github_actions",

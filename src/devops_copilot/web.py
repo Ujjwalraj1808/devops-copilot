@@ -8,7 +8,7 @@ answered without searching (no grounding chunks) the answer is returned unmarked
 from collections.abc import Iterator
 from urllib.parse import urlparse
 
-import gemini
+from devops_copilot import gemini
 
 WEB_PROMPT = (
     "You are DevOps Copilot, a helpful general-purpose assistant with access to Google Search. Use the search "

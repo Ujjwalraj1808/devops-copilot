@@ -15,18 +15,16 @@ jobs:
     env:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
+          enable-cache: true
+      - run: uv sync --locked
       # The index is not committed: fetch and embed the docs (costs embedding tokens on every run).
       - run: ./fetch_docs.sh
-      - run: python ingest.py
-      - run: python eval/run_eval.py
-      - uses: actions/upload-artifact@v4
+      - run: uv run python -m devops_copilot.ingest
+      - run: uv run python eval/run_eval.py
+      - uses: actions/upload-artifact@v7
         with:
           name: eval-results
           path: eval/results.md

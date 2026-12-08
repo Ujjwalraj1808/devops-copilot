@@ -8,10 +8,8 @@ from collections.abc import Iterator
 
 import yaml
 
-import chat
-import gemini
-import retrieval
-import workflowtrim_adapter as workflowtrim
+from devops_copilot import chat, gemini, retrieval
+from devops_copilot import workflowtrim_adapter as workflowtrim
 
 EXPLAIN_PROMPT = (
     "You are DevOps Copilot. The user pasted a GitHub Actions workflow and tools analyzed it. Explain the "

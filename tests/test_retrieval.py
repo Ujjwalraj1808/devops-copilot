@@ -1,9 +1,7 @@
 import pytest
 from test_ingest import write_sample
 
-import config
-import ingest
-import retrieval
+from devops_copilot import config, ingest, retrieval
 
 KEYWORDS = ["timeout", "docker", "aws", "workflow"]
 

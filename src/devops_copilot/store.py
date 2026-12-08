@@ -13,7 +13,7 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
-import config
+from devops_copilot import config
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TITLE_CHARS = 60

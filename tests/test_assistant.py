@@ -5,12 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_files import make_docx, make_pdf
 
-import app as app_module
-import assistant
-import chat
-import files
-import gemini
-import store
+from devops_copilot import app as app_module
+from devops_copilot import assistant, chat, files, gemini, store
 
 CHUNKS = [
     {

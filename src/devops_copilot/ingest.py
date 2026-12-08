@@ -1,6 +1,6 @@
 """Ingest Markdown docs into ChromaDB (vectors) and a BM25 keyword index.
 
-Usage: GEMINI_API_KEY=... python ingest.py
+Usage: GEMINI_API_KEY=... python -m devops_copilot.ingest
 """
 
 import hashlib
@@ -17,8 +17,7 @@ import yaml
 from chromadb.config import Settings
 from rank_bm25 import BM25Okapi
 
-import clean
-import config
+from devops_copilot import clean, config
 
 FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---[ \t]*\n", re.DOTALL)
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -199,7 +198,7 @@ def embed_with_retry(call, sleep=time.sleep, attempts: int = config.EMBED_MAX_AT
             if delay > MAX_RETRY_WAIT_SECONDS:
                 raise EmbedQuotaError(
                     f"Gemini embedding quota exhausted (API asks to retry in ~{delay / 3600:.1f} h). The Gemini free "
-                    "tier allows 1000 embed requests per day; enable billing in AI Studio or re-run `python ingest.py` "
+                    "tier allows 1000 embed requests per day; enable billing in AI Studio or re-run `python -m devops_copilot.ingest` "
                     "later - chunks that are already embedded are kept and will not be embedded again."
                 ) from e
             print(f"  embed API returned {e.code}; waiting {delay:.0f}s (attempt {attempt}/{attempts})", flush=True)

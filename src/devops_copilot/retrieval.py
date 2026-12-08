@@ -4,8 +4,7 @@ import logging
 import pickle
 from pathlib import Path
 
-import config
-import ingest
+from devops_copilot import config, ingest
 
 TOP_PER_METHOD = 10
 RRF_K = 60
@@ -32,7 +31,7 @@ class Retriever:
             self.ids, self.bm25 = saved["ids"], saved["bm25"]
         else:
             # No index yet (fresh clone or new container): start anyway; docs questions fall back to web/general.
-            log.warning("no BM25 index at %s; run `python ingest.py` to enable docs answers", bm25_path)
+            log.warning("no BM25 index at %s; run `python -m devops_copilot.ingest` to enable docs answers", bm25_path)
 
     @property
     def ready(self) -> bool:

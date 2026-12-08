@@ -18,30 +18,26 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
-      - run: ruff check .
-      - run: ruff format --check .
-      - run: mypy
-      - run: actionlint # lints this repository's own workflows
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run actionlint # lints this repository's own workflows
 
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
+          enable-cache: true
+      - run: uv sync --locked
       # Gemini calls are mocked; no API key is needed. The coverage floor is set in pyproject.toml.
-      - run: pytest --cov --cov-report=term --cov-report=xml
+      - run: uv run pytest --cov --cov-report=term --cov-report=xml
       - uses: actions/upload-artifact@v7
         with:
           name: coverage
@@ -53,15 +49,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.12"
-      - run: pip install pip-audit
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv export --frozen --no-dev --no-emit-project --no-hashes -o audit-requirements.txt
       # The four ignored chromadb advisories affect the Chroma HTTP server and its auth providers. This app only
       # uses the embedded PersistentClient and never runs a Chroma server, and no patched release exists yet.
       # Re-check when chromadb ships a fix (see CLAUDE.md, "Known issues").
       - run: >-
-          pip-audit -r requirements.txt --progress-spinner off
+          uv run pip-audit -r audit-requirements.txt --progress-spinner off --disable-pip --no-deps
           --ignore-vuln PYSEC-2026-311
           --ignore-vuln PYSEC-2026-3813
           --ignore-vuln PYSEC-2026-3814

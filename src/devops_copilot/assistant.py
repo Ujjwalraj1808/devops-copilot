@@ -15,13 +15,9 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-import chat
-import files as files_module
-import gemini
-import retrieval
-import router
-import store as store_module
-import web
+from devops_copilot import chat, gemini, retrieval, router, web
+from devops_copilot import files as files_module
+from devops_copilot import store as store_module
 
 log = logging.getLogger("devops_copilot")
 

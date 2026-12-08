@@ -2,8 +2,8 @@
 
 import re
 
-from workflowtrim import repair as workflowtrim_repair
-from workflowtrim.rules import detect as workflowtrim_detect
+from devops_copilot.workflowtrim import repair as workflowtrim_repair
+from devops_copilot.workflowtrim.rules import detect as workflowtrim_detect
 
 REPAIR_TIMEOUT_MINUTES = 10
 

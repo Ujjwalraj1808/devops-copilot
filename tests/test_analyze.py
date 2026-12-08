@@ -2,9 +2,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_chat import CHUNKS, FakeGemini, FakeRetriever, parse_sse
 
-import analyze
-import app as app_module
-import workflowtrim_adapter
+from devops_copilot import analyze, workflowtrim_adapter
+from devops_copilot import app as app_module
 
 CLEAN = """name: CI
 on: push

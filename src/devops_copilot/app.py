@@ -26,14 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field, field_validator
 
-import analyze
-import assistant
-import chat
-import config
-import files
-import gemini
-import retrieval
-import store
+from devops_copilot import analyze, assistant, chat, config, files, gemini, retrieval, store
 
 log = logging.getLogger("devops_copilot")
 RATE_LIMITED_ROUTES = ("/chat", "/analyze", "/upload")

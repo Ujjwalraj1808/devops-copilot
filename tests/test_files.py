@@ -3,8 +3,7 @@ import zipfile
 
 import pytest
 
-import config
-import files
+from devops_copilot import config, files
 
 
 def make_pdf(pages: list[str]) -> bytes:

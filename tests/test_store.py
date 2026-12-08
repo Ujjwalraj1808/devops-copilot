@@ -1,8 +1,6 @@
 import pytest
 
-import config
-import files
-import store
+from devops_copilot import config, files, store
 
 
 @pytest.fixture

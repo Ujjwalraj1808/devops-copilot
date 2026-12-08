@@ -1,6 +1,6 @@
 import pytest
 
-import router
+from devops_copilot import router
 
 
 @pytest.mark.parametrize(

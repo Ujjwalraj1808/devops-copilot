@@ -3,8 +3,7 @@ import httpx2
 import pytest
 from google.genai import errors
 
-import config
-import gemini
+from devops_copilot import config, gemini
 
 
 class Boom(errors.ServerError):
