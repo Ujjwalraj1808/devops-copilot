@@ -11,7 +11,7 @@ single-page SSE UI.
 ## Stack
 Python 3.12 · FastAPI 0.165 / Uvicorn 0.56 · google-genai 3.8 (chat, `gemini-embedding-2`, Google Search grounding) ·
 Groq + Ollama via one OpenAI-compatible httpx client · ChromaDB 1.5.9 (embedded PersistentClient) + rank-bm25 ·
-SQLite (stdlib) · pypdf, PyYAML, ruamel.yaml · actionlint 1.7.12 (binary in the image, `actionlint-py` for dev).
+SQLite (stdlib) · pypdf, PyYAML, ruamel.yaml · actionlint 1.7.12 (built from source with Go 1.27 in the image, `actionlint-py` for dev).
 Tooling: uv (pyproject.toml + uv.lock), ruff (lint + isort + format), mypy, pytest + pytest-cov, pip-audit,
 Docker multi-stage, GitHub Actions, Trivy.
 
@@ -61,7 +61,11 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   paid keys. Ollama default `llama3.2:3b` fits a 16 GB RAM, CPU-only laptop.
 - google-genai 3.x uses **httpx2**, whose exceptions are not httpx subclasses: `gemini.TRANSPORT_ERRORS` covers both.
 - Docker image drops chromadb's unused `kubernetes`, `onnxruntime`, `tokenizers` (never imported with a
-  PersistentClient + own embeddings) and the base image's pip: 880 MB → 624 MB, image CVEs 10 → 4.
+  PersistentClient + own embeddings) and the base image's pip: 880 MB → 624 MB, Python CVEs 10 → 4.
+- The first GitHub CI run (2026-12-08) failed Trivy: 7 fixable HIGH in Debian (openssl, zstd) and 24 in the actionlint
+  release binary (built with Go 1.26.1). Fix: `apt-get upgrade` in the runtime stage and a `golang:1.27-trixie` stage
+  that `go install`s actionlint 1.7.12 → 0 fixable HIGH/CRITICAL; image 638 MB. Rebuild with `--pull` when Trivy flags
+  new OS fixes.
 - Compose binds `127.0.0.1:${PORT:-8000}` (reverse proxy in front, see DEPLOY.md) and mounts `docs_source`
   read-only. On this PC port 8000 is used by another project's container (ai-weather-forecast-app), so run
   `PORT=8010 docker compose up --build`.

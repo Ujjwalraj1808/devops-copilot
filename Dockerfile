@@ -14,22 +14,25 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-edi
     && cd .venv/lib/python3.12/site-packages \
     && rm -rf kubernetes kubernetes-*.dist-info onnxruntime onnxruntime-*.dist-info tokenizers tokenizers-*.dist-info
 
+# ---- actionlint: built from source with a current Go ----
+# The release binary of actionlint 1.7.12 (latest) is built with Go 1.26.1, whose standard library has known HIGH CVEs
+# (Trivy, 2026-12-08). Building the same version with the current Go 1.27 patch release removes them. go install checks
+# the module against the Go checksum database (sum.golang.org), which replaces the old SHA-256 check of the tarball.
+FROM golang:1.27-trixie AS actionlint
+ARG ACTIONLINT_VERSION=1.7.12
+RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out \
+    go install -trimpath -ldflags "-s -w" "github.com/rhysd/actionlint/cmd/actionlint@v${ACTIONLINT_VERSION}"
+
 # ---- runtime ----
 FROM python:3.12-slim
 LABEL org.opencontainers.image.title="devops-copilot" \
       org.opencontainers.image.description="Docs-grounded DevOps assistant (FastAPI + hybrid RAG, Gemini/Groq/Ollama)"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
-ARG ACTIONLINT_VERSION=1.7.12
-ARG ACTIONLINT_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
-    && curl -fsSL -o /tmp/actionlint.tgz \
-       "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-    && echo "${ACTIONLINT_SHA256}  /tmp/actionlint.tgz" | sha256sum -c - \
-    && tar -xzf /tmp/actionlint.tgz -C /usr/local/bin actionlint \
-    && rm /tmp/actionlint.tgz \
-    && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+# Pull in Debian's security fixes released after the base image was built (openssl, zstd, ...).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
     # The app runs from /app/.venv; the base image's pip is never used at runtime and carries known CVEs.
     && python -m pip uninstall -y -q pip
+COPY --from=actionlint /out/actionlint /usr/local/bin/actionlint
 RUN useradd --create-home --uid 1000 copilot
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv

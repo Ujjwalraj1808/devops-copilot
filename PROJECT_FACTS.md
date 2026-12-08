@@ -79,11 +79,12 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | Test suite runtime | 11–32 s (varies run to run; 32 s with coverage) | pytest summary line |
 | Line coverage | **87.8%** (before: 86.5%, same scope) | `pytest --cov`, package code incl. vendored WorkflowTrim, tests and eval excluded; before = 1,366/1,579 statements from the baseline report with eval removed |
 | Lint / type errors | 0 ruff, 0 mypy (mypy not used before; first run found 7 errors, all fixed) | `ruff check`, `ruff format --check`, `mypy` |
-| Docker image size | **880 MB → 624 MB (−29%)** (879,933,011 → 623,618,560 bytes) | `docker image inspect --format {{.Size}}` |
+| Docker image size | **880 MB → 638 MB (−27%)** (879,933,011 → 637,814,581 bytes; 624 MB before the Debian upgrade and source-built actionlint) | `docker image inspect --format {{.Size}}` |
 | Docker build time (no cache) | 90 s before, 79 s after | `date` around `docker build --no-cache`, **one run each**; network-dependent, not a reliable improvement claim |
 | Container startup to healthy `/health` | median 3.76 s before, 3.95 s after (no meaningful change) | 5 runs each, `docker run` until `curl /health` succeeds, same index mounted |
 | `/health` latency | ~2.3–4.2 ms | 10 `curl` requests on localhost |
-| Known vulnerabilities in the shipped image | **10 → 4** (pip removed; the 4 left are in chromadb with no fixed release) | `pip-audit --no-deps` over every installed distribution in each image |
+| Known vulnerabilities in the image's Python packages | **10 → 4** (pip removed; the 4 left are in chromadb with no fixed release) | `pip-audit --no-deps` over every installed distribution in each image |
+| Fixable HIGH/CRITICAL in the image (Debian packages + actionlint Go binary) | **31 → 0** (7 openssl/zstd, 24 Go stdlib) | Trivy 0.75 `--severity HIGH,CRITICAL --ignore-unfixed`, as in CI; the first GitHub CI run failed on these 31 |
 | Known vulnerabilities, local dev environment | 46 in 6 packages → 4 in 1 package (chromadb) | `pip-audit` on the old `.venv` vs. the full `uv.lock` export (runtime + dev) |
 | Direct dependencies upgraded | 8 (FastAPI, google-genai 2.31→3.8, Uvicorn, httpx, pypdf, PyYAML, pytest, ruff) | diff of the pinned versions |
 | Locked packages | 131 entries in `uv.lock` (incl. the project) | `grep -c '[[package]]' uv.lock` |
@@ -112,8 +113,8 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | Missing index | crash at startup | starts, docs fall back to general chat |
 | Tests / coverage | 193 / 86.5% | 256 / 87.8% |
 | Type checking | none | mypy, 0 errors |
-| Image size | 880 MB | 624 MB |
-| Image CVEs (known) | 10 | 4 (unfixed upstream) |
+| Image size | 880 MB | 638 MB |
+| Image CVEs (known) | 10 Python + 31 fixable OS/Go HIGH | 4 Python (unfixed upstream) + 0 fixable HIGH/CRITICAL |
 | CI | ruff + pytest + docker build | + mypy, actionlint, coverage floor 85%, pip-audit, container smoke test, Trivy, SHA-pinned actions, uv |
 | Config | env vars, set by hand | `scripts/configure.py` (keys checked live, `.env` written), `.env.example`, compose binds 127.0.0.1, configurable port |
 
@@ -125,8 +126,8 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - Designed a multi-provider LLM failover chain (Gemini → Groq → local Ollama) with a provider cool-down; when Gemini
   was overloaded or out of quota, measured answer time fell from 176 s to 33–78 s, and to 4 s once the cool-down
   routed requests straight to the fallback.
-- Cut the Docker image by 29% (880 → 624 MB) and known image vulnerabilities from 10 to 4 by removing unused
-  dependencies and pip from a multi-stage, uv-locked build.
+- Cut the Docker image by 27% (880 → 638 MB) and fixable HIGH/CRITICAL image vulnerabilities from 31 to 0 (Trivy) by
+  removing unused dependencies and pip, applying Debian security updates and building actionlint with a current Go.
 - Raised the test suite from 193 to 256 tests (87.8% coverage) and added CI with mypy, actionlint, pip-audit,
   container smoke tests and Trivy scanning on SHA-pinned GitHub Actions.
 
@@ -139,7 +140,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 > token and briefly benches a provider that just failed. Measured on my laptop: answers came back in 33–78 seconds
 > while Gemini was failing, and in 4 seconds once the failed provider was benched.
 >
-> Also in this round: a 29% smaller Docker image (880 → 624 MB), image CVEs down from 10 to 4, a src/ package with a
+> Also in this round: a 27% smaller Docker image (880 → 638 MB), 0 fixable HIGH/CRITICAL image CVEs in Trivy, a src/ package with a
 > uv lockfile, 256 tests at 87.8% coverage, and CI with mypy, pip-audit and Trivy.
 >
 > Stack: Python, FastAPI, Gemini, Groq, Ollama, ChromaDB, BM25, Docker, GitHub Actions.
