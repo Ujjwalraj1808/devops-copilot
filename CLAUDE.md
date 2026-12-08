@@ -97,4 +97,5 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
 - A freshly started process has no cool-down state, so its first request still waits for Gemini's timeout.
 - Groq default `qwen/qwen3.8-27b` verified live on 2026-12-08 (`llama-3.3-70b-versatile` was not offered to the key). Groq's catalogue changes; check `GET /openai/v1/models` if Groq calls fail with 404.
 - No auth; in-memory rate limiter and docs sessions (single process).
-- CI has not run on GitHub yet (repo not pushed), so CI duration is unknown.
+- Repo: https://github.com/Ujjwalraj1808/devops-copilot (public, `main`). CI green since `93da6ba`: 132 s total, one
+  run (lint 23 s, test 30 s, audit 13 s, docker 129 s; jobs run in parallel).

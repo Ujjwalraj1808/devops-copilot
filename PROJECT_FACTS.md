@@ -96,7 +96,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | Workflow analysis in Docker | HTTP 200 in 94 s: 2 actionlint issues, 3 WorkflowTrim smells, 16-line repair diff (explained by Ollama) | one live `/analyze` request |
 | Index size | 2,100 of 2,221 chunks in ChromaDB (docker 1,192, github_actions 908) | `collection.count()` |
 | BM25-only retrieval hit rate | 25 of 30 (83%) | **from the original README, not re-measured** |
-| CI pipeline duration | **not measured** (not pushed yet) | |
+| CI pipeline duration | 132 s, all 4 jobs green (lint 23 s, test 30 s, audit 13 s, docker + Trivy 129 s; parallel) | **one run** (`93da6ba`), GitHub Actions API timestamps |
 | Full eval (answer accuracy, citation correctness) | **not measured** | |
 
 ## Before vs. after
