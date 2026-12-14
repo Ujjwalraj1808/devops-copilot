@@ -29,7 +29,9 @@ LABEL org.opencontainers.image.title="devops-copilot" \
       org.opencontainers.image.description="Docs-grounded DevOps assistant (FastAPI + hybrid RAG, Gemini/Groq/Ollama)"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
 # Pull in Debian's security fixes released after the base image was built (openssl, zstd, ...).
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
+# CI passes today's date here so the layer cache cannot keep an old upgrade (a stale glibc failed Trivy on 2026-12-14).
+ARG APT_REFRESH=""
+RUN echo "apt refresh: ${APT_REFRESH}" && apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/* \
     # The app runs from /app/.venv; the base image's pip is never used at runtime and carries known CVEs.
     && python -m pip uninstall -y -q pip
 COPY --from=actionlint /out/actionlint /usr/local/bin/actionlint

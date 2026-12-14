@@ -57,12 +57,18 @@ jobs:
       # The four ignored chromadb advisories affect the Chroma HTTP server and its auth providers. This app only
       # uses the embedded PersistentClient and never runs a Chroma server, and no patched release exists yet.
       # Re-check when chromadb ships a fix (see CLAUDE.md, "Known issues").
+      # The four orjson 3.13.0 advisories (PYSEC-2026-4403..4406, no fixed release on 2026-12-14): orjson comes in
+      # only through chromadb, which imports it only in its HTTP client and server modules, never used here.
       - run: >-
           uv run pip-audit -r audit-requirements.txt --progress-spinner off --disable-pip --no-deps
           --ignore-vuln PYSEC-2026-311
           --ignore-vuln PYSEC-2026-3813
           --ignore-vuln PYSEC-2026-3814
           --ignore-vuln PYSEC-2026-3815
+          --ignore-vuln PYSEC-2026-4403
+          --ignore-vuln PYSEC-2026-4404
+          --ignore-vuln PYSEC-2026-4405
+          --ignore-vuln PYSEC-2026-4406
 
   docker:
     runs-on: ubuntu-latest
@@ -70,11 +76,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # New value each day, so the cached "apt-get upgrade" layer is rebuilt and picks up Debian security fixes.
+      - run: echo "APT_REFRESH=$(date -u +%F)" >> "$GITHUB_ENV"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
           tags: devops-copilot:ci
+          build-args: APT_REFRESH=${{ env.APT_REFRESH }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke test the image (starts without an index or a real key)

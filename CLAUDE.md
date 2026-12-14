@@ -85,6 +85,9 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
 ## Known issues / pending
 - chromadb 1.5.9 has 4 advisories (PYSEC-2026-311, -3813, -3814, -3815) with no fixed release. They concern the Chroma
   HTTP server/auth, which this app never runs; CI ignores exactly these IDs. Re-check on each chromadb release.
+- orjson 3.13.0 has 4 advisories (PYSEC-2026-4403, -4404, -4405, -4406) with no fixed release (2026-12-14). orjson is
+  pulled in only by chromadb, which imports it only in its HTTP client/server modules; CI ignores exactly these IDs.
+  Re-check on each orjson release.
 - Local index has 2,100 of 2,221 chunks (docker 1,192, github_actions 908; 2026-12-08). The ingest stopped when the
   free 1,000/day embed quota ran out; re-run `uv run python -m devops_copilot.ingest` after the reset for the last 121.
   A full day's quota spent on ingest also leaves none for query embeddings, so docs search falls back until reset.
