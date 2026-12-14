@@ -415,7 +415,7 @@ async function refreshList() {
 function showWelcome() {
   $("title").textContent = "New chat";
   chat.innerHTML = `<div class="welcome"><h2>How can I help?</h2>
-    <p>Ask anything. DevOps questions are answered from the official GitHub Actions, Docker and AWS docs with citations; current events use web search; code questions get debugging help; attach a PDF, DOCX or code file to ask about it.</p>
+    <p>Ask anything. DevOps questions are answered from the official GitHub Actions and Docker docs with citations; current events use web search; code questions get debugging help; attach a PDF, DOCX or code file to ask about it.</p>
     <div class="cards">${CARDS.map(([k, t]) => `<button type="button" class="card" data-text="${escapeHtml(t)}"><b>${escapeHtml(k)}</b><span>${escapeHtml(t)}</span></button>`).join("")}</div></div>`;
 }
 

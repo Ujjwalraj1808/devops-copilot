@@ -7,13 +7,13 @@ Anything not measured says **not measured**.
 
 ## What it is
 
-**One line:** A docs-grounded DevOps assistant that answers GitHub Actions, Docker and AWS questions from the
+**One line:** A docs-grounded DevOps assistant that answers GitHub Actions and Docker questions from the
 official documentation with verified citations, analyzes GitHub Actions workflows, and keeps answering by failing
 over between Gemini, Groq and a local Ollama model.
 
 **One paragraph:** DevOps Copilot is a FastAPI web app with a streaming chat UI. For DevOps questions it runs hybrid
-retrieval (Gemini embeddings in ChromaDB + BM25, merged with Reciprocal Rank Fusion) over the official GitHub Actions,
-Docker and AWS docs and answers only from the retrieved text, with every claim cited `[n]` and the citations checked
+retrieval (Gemini embeddings in ChromaDB + BM25, merged with Reciprocal Rank Fusion) over the official GitHub Actions
+and Docker docs and answers only from the retrieved text, with every claim cited `[n]` and the citations checked
 against the sources. A pasted workflow is analyzed with actionlint and a vendored WorkflowTrim detector that proposes
 a safe automatic repair as a diff. It also routes web, code, file and general questions with heuristics, stores
 conversations in SQLite, and sends chat through a provider chain (Gemini → Groq → Ollama) with a cool-down, so the
@@ -94,7 +94,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | Groq docs answer (direct) | 3.2 s, citations valid, 4,100 prompt / 187 output tokens (`qwen/qwen3.8-27b`) | one live run through `chat.chat_turn` |
 | Ollama `llama3.2:3b` on this laptop (CPU) | 53 s and 166 s per docs answer; did not follow the citation format | two live requests (server log) |
 | Workflow analysis in Docker | HTTP 200 in 94 s: 2 actionlint issues, 3 WorkflowTrim smells, 16-line repair diff (explained by Ollama) | one live `/analyze` request |
-| Index size | 2,100 of 2,221 chunks in ChromaDB (docker 1,192, github_actions 908) | `collection.count()` |
+| Index size | 2,100 of 2,221 chunks in ChromaDB (docker 1,192, github_actions 908) from 479 doc pages; corpus is 552 pages (github_actions 251, docker 299, aws 2), the 2 AWS pages are not embedded yet (counted 2026-12-14) | `collection.count()` |
 | BM25-only retrieval hit rate | 25 of 30 (83%) | **from the original README, not re-measured** |
 | CI pipeline duration | 132 s, all 4 jobs green (lint 23 s, test 30 s, audit 13 s, docker + Trivy 129 s; parallel) | **one run** (`93da6ba`), GitHub Actions API timestamps |
 | Full eval (answer accuracy, citation correctness) | **not measured** | |
@@ -122,7 +122,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 
 ### Resume bullets
 - Built a docs-grounded DevOps assistant (FastAPI, Gemini, ChromaDB + BM25 hybrid retrieval with Reciprocal Rank
-  Fusion) that answers only from official GitHub Actions, Docker and AWS docs with machine-verified citations.
+  Fusion) that answers only from official GitHub Actions and Docker docs with machine-verified citations.
 - Designed a multi-provider LLM failover chain (Gemini → Groq → local Ollama) with a provider cool-down; when Gemini
   was overloaded or out of quota, measured answer time fell from 176 s to 33–78 s, and to 4 s once the cool-down
   routed requests straight to the fallback.
@@ -132,7 +132,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
   container smoke tests and Trivy scanning on SHA-pinned GitHub Actions.
 
 ### LinkedIn post (draft)
-> I modernized my DevOps Copilot: a chatbot that answers GitHub Actions, Docker and AWS questions only from the
+> I modernized my DevOps Copilot: a chatbot that answers GitHub Actions and Docker questions only from the
 > official docs, with every claim cited and checked.
 >
 > The problem I kept hitting: free-tier Gemini was often overloaded (503) or out of quota (429), and one answer took
@@ -147,7 +147,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 > #DevOps #RAG #LLM #Python #Docker #GitHubActions
 
 ### GitHub
-- **Description:** Docs-grounded DevOps assistant: hybrid RAG over GitHub Actions, Docker & AWS docs with verified
+- **Description:** Docs-grounded DevOps assistant: hybrid RAG over GitHub Actions & Docker docs with verified
   citations, workflow analysis (actionlint + WorkflowTrim), and a Gemini → Groq → Ollama failover chain.
 - **Topics:** `rag`, `llm`, `fastapi`, `gemini`, `groq`, `ollama`, `chromadb`, `bm25`, `devops`, `github-actions`,
   `docker`, `actionlint`, `python`, `uv`

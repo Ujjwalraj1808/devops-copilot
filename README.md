@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml)
 
-A chatbot that answers GitHub Actions, Docker and AWS questions **only from the official documentation**, with
+A chatbot that answers GitHub Actions and Docker questions **only from the official documentation**, with
 verified citations, and analyzes a pasted GitHub Actions workflow with [actionlint](https://github.com/rhysd/actionlint)
 and WorkflowTrim (detect + deterministic repair with a diff). It also works as a general assistant (web search, code
 help, questions about attached files), and keeps answering when one LLM provider is busy or out of quota by falling
