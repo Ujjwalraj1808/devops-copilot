@@ -297,14 +297,25 @@ function codeBlock(code, lang) {
   return `<pre class="${lang ? "has-lang" : ""}">${l}<button class="copy" type="button">Copy</button><code>${escapeHtml(code)}</code></pre>`;
 }
 
+// Line-based fences: a line starting with ``` opens a block (the rest of the line is the language) and the
+// next line starting with ``` closes it. Text after a closing fence on the same line (models often put a
+// citation there: "``` [6]") stays as text after the block. An unclosed block (still streaming) runs to the end.
 function render(text, sources) {
-  const parts = text.split(/```([a-zA-Z0-9_+#.-]*)\n?/);   // [text, lang, code, text, lang, code, ...]
-  let html = "";
-  for (let i = 0; i < parts.length; i += 3) {
-    html += textBlocks(parts[i], sources);
-    if (i + 2 < parts.length) html += codeBlock(parts[i + 2].replace(/\n$/, ""), parts[i + 1]);
+  let html = "", prose = [], code = null, lang = "";
+  for (const line of text.split("\n")) {
+    const fence = /^\s*```\s*(.*)$/.exec(line);
+    if (code === null) {
+      if (fence) {
+        html += textBlocks(prose.join("\n"), sources); prose = [];
+        code = []; lang = /^[a-zA-Z0-9_+#.-]*$/.test(fence[1].trim()) ? fence[1].trim() : "";
+      } else prose.push(line);
+    } else if (fence) {
+      html += codeBlock(code.join("\n"), lang); code = null;
+      if (fence[1].trim()) prose.push(fence[1].trim());
+    } else code.push(line);
   }
-  return html;
+  if (code !== null) html += codeBlock(code.join("\n"), lang);
+  return html + textBlocks(prose.join("\n"), sources);
 }
 
 // ---------- Rendering helpers ----------
