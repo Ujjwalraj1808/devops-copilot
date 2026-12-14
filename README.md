@@ -218,3 +218,7 @@ EC2 + Docker Compose + Caddy (HTTPS): see [DEPLOY.md](DEPLOY.md).
 - The "not found" decision uses one similarity threshold (`SIMILARITY_THRESHOLD = 0.70`), tuned on a partial index.
 - Answer latency is dominated by the LLM provider; a small local model is slower and follows the citation format less
   reliably (the citation warning then shows).
+
+## License
+
+MIT, see [LICENSE](LICENSE).

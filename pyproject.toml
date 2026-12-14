@@ -3,6 +3,8 @@ name = "devops-copilot"
 version = "2.0.0"
 description = "Docs-grounded DevOps assistant: hybrid RAG over GitHub Actions and Docker docs with verified citations, plus workflow analysis."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "chromadb==1.5.9",
