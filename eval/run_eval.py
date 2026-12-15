@@ -98,7 +98,7 @@ def main():
     questions = [json.loads(line) for line in QUESTIONS.read_text().splitlines() if line.strip()]
     retriever = retrieval.Retriever(config.CHROMA_DIR, config.BM25_PATH)
     metrics, rows = run(questions, retriever)
-    RESULTS.write_text(results_markdown(metrics, rows))
+    RESULTS.write_text(results_markdown(metrics, rows), encoding="utf-8")
     print()
     print(results_markdown(metrics, rows).split("## Per question")[0])
     print(f"saved {RESULTS}")

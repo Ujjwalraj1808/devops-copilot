@@ -23,6 +23,8 @@ REFERS_BACK_RE = re.compile(
 REWRITE_MAX_WORDS = 6
 SESSION_TTL_SECONDS = 30 * 60
 CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # [1] and grouped forms like [1, 2, 5]
+FENCE_RE = re.compile(r"^\s*```\s*(.*)$")
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 # Models paraphrase the exact NOT_FOUND sentence ("I couldn't find...", "The documentation does not contain...").
 REFUSAL_RE = re.compile(
     r"\b(?:couldn'?t|could not|can'?t|cannot|unable to) find\b"
@@ -55,15 +57,32 @@ def build_context(chunks: list[dict]) -> str:
     )
 
 
+def strip_code(answer: str) -> str:
+    """The answer without fenced blocks and `inline code`, so a YAML list like `[10, 12]` is not read as a citation.
+
+    Fences follow the UI's line-based rule: text after a closing fence (often a citation) is kept.
+    """
+    prose, in_code = [], False
+    for line in answer.split("\n"):
+        fence = FENCE_RE.match(line)
+        if fence:
+            if in_code:
+                prose.append(fence.group(1))
+            in_code = not in_code
+        elif not in_code:
+            prose.append(line)
+    return INLINE_CODE_RE.sub("", "\n".join(prose))
+
+
 def check_citations(answer: str, source_count: int) -> bool:
     """True when the answer cites at least one source and every [n] refers to an existing source."""
-    numbers = [int(n) for group in CITATION_RE.findall(answer) for n in group.split(",")]
+    numbers = [int(n) for group in CITATION_RE.findall(strip_code(answer)) for n in group.split(",")]
     return bool(numbers) and all(1 <= n <= source_count for n in numbers)
 
 
 def is_refusal(answer: str) -> bool:
     """A short answer without citations that says the docs do not contain the answer."""
-    return not CITATION_RE.search(answer) and len(answer) < 300 and bool(REFUSAL_RE.search(answer))
+    return not CITATION_RE.search(strip_code(answer)) and len(answer) < 300 and bool(REFUSAL_RE.search(answer))
 
 
 def needs_rewrite(message: str) -> bool:
