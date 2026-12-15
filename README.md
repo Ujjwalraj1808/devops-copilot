@@ -189,8 +189,18 @@ before it returns a diff. Since the UI has no run-history input for S1, it uses 
 
 `eval/questions.jsonl` holds 30 in-docs questions (expected keywords + expected source page) and 5 out-of-docs
 questions. `uv run python eval/run_eval.py` answers them through the real pipeline and writes `eval/results.md`
-(retrieval hit rate, keyword match, citation correctness, refusal rate, latency). The full run needs a Gemini key and
-has **not** been run yet; earlier BM25-only and threshold-tuning notes are in [PROJECT_FACTS.md](PROJECT_FACTS.md).
+(retrieval hit rate, keyword match, citation correctness, refusal rate, latency). The full run needs a Gemini key.
+
+Latest full run (2026-12-15, all 2,221 chunks indexed): retrieval hit rate 100% (30/30), keyword match 100% (30/30),
+correct citations 100% (30/30), out-of-docs refusal 100% (5/5), average latency 2.0 s (P95 2.8 s).
+
+The first run that day scored 87% hit rate and 93% keyword match: 121 chunks, including the whole Dockerfile
+reference, had never been embedded because of the free-tier quota. Embedding them fixed the misses. Treat 100% as a
+result on this small question set, which is also the set that exposed the gap. Keyword match is a proxy, not a human
+accuracy check. The one earlier citation failure was a bug in the checker (a YAML list in a code block was read as
+a citation), now fixed with tests. Latency depends on provider load: the first run averaged 11.5 s with read timeouts on the primary
+model; the latest had 4 HTTP 429 fallbacks and no timeouts. Earlier BM25-only and threshold-tuning notes are in
+[PROJECT_FACTS.md](PROJECT_FACTS.md).
 
 ## Screenshots
 
@@ -211,8 +221,8 @@ EC2 + Docker Compose + Caddy (HTTPS): see [DEPLOY.md](DEPLOY.md).
 ## Limitations
 
 - Only the fetched folders are indexed: `content/actions` of github/docs; Docker Build, Engine, Compose manuals and the
-  Dockerfile reference. AWS docs must be added by hand. The local index currently holds 2,100 of 2,221 chunks
-  (free-tier embedding quota).
+  Dockerfile reference. AWS docs must be added by hand. The full index is 2,221 chunks from 497 pages; the free
+  embedding quota can need more than one day to build it.
 - No user authentication: anyone who knows a conversation id can read it. Run it for a single user or a trusted network.
 - Rate limits and docs-chat sessions are in memory: one process, lost on restart.
 - The "not found" decision uses one similarity threshold (`SIMILARITY_THRESHOLD = 0.70`), tuned on a partial index.

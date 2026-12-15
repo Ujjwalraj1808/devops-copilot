@@ -61,8 +61,6 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - User accounts / authentication (anyone with a conversation id can read it)
 - Persistent or multi-process rate limiting and docs sessions (in memory, single process)
 - A total time budget across the whole provider chain (each provider has its own timeout)
-- Full docs index: 2,100 of 2,221 chunks embedded (free-tier quota); last 121 pending
-- End-to-end evaluation run (`eval/run_eval.py`) — **never run**
 - CI on GitHub — **not run yet** (repository not pushed)
 - Kubernetes / Terraform / Helm — none in this project
 - Fresh UI screenshots (existing ones predate the redesign)
@@ -71,13 +69,13 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 
 | Metric | Value | How it was measured |
 |---|---|---|
-| Application code | 2,900 lines in 21 Python files (661 of them vendored WorkflowTrim) | `wc -l` over `git ls-files 'src/*.py'` |
+| Application code | 2,998 lines in 21 Python files (661 of them vendored WorkflowTrim) | `wc -l` over `git ls-files 'src/*.py'` |
 | Application code before | 2,519 lines in 17 Python files | same, on commit `a5df2b7` |
-| Test code | 2,326 lines in 17 test files (before: 1,750 lines, 13 files) | `wc -l` over `tests/*.py` |
-| Frontend | 644 lines (`static/index.html`) | `wc -l` |
-| Tests | **256 passing** (before: 193) | `uv run pytest` |
+| Test code | 2,378 lines in 18 test files (before: 1,750 lines, 13 files) | `wc -l` over `tests/*.py` |
+| Frontend | 681 lines (`static/index.html`) | `wc -l` |
+| Tests | **263 passing** (before: 193) | `uv run pytest` |
 | Test suite runtime | 11–32 s (varies run to run; 32 s with coverage) | pytest summary line |
-| Line coverage | **87.8%** (before: 86.5%, same scope) | `pytest --cov`, package code incl. vendored WorkflowTrim, tests and eval excluded; before = 1,366/1,579 statements from the baseline report with eval removed |
+| Line coverage | **87.9%** (before: 86.5%, same scope) | `pytest --cov`, package code incl. vendored WorkflowTrim, tests and eval excluded; before = 1,366/1,579 statements from the baseline report with eval removed |
 | Lint / type errors | 0 ruff, 0 mypy (mypy not used before; first run found 7 errors, all fixed) | `ruff check`, `ruff format --check`, `mypy` |
 | Docker image size | **880 MB → 638 MB (−27%)** (879,933,011 → 637,814,581 bytes; 624 MB before the Debian upgrade and source-built actionlint) | `docker image inspect --format {{.Size}}` |
 | Docker build time (no cache) | 90 s before, 79 s after | `date` around `docker build --no-cache`, **one run each**; network-dependent, not a reliable improvement claim |
@@ -94,10 +92,11 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | Groq docs answer (direct) | 3.2 s, citations valid, 4,100 prompt / 187 output tokens (`qwen/qwen3.8-27b`) | one live run through `chat.chat_turn` |
 | Ollama `llama3.2:3b` on this laptop (CPU) | 53 s and 166 s per docs answer; did not follow the citation format | two live requests (server log) |
 | Workflow analysis in Docker | HTTP 200 in 94 s: 2 actionlint issues, 3 WorkflowTrim smells, 16-line repair diff (explained by Ollama) | one live `/analyze` request |
-| Index size | 2,100 of 2,221 chunks in ChromaDB (docker 1,192, github_actions 908) from 479 doc pages; corpus is 552 pages (github_actions 251, docker 299, aws 2), the 2 AWS pages are not embedded yet (counted 2026-12-14) | `collection.count()` |
+| Index size | **2,221 of 2,221 chunks** in ChromaDB (docker 1,311, github_actions 908, aws 2) from 497 pages (counted 2026-12-15) | `collection.get()` |
 | BM25-only retrieval hit rate | 25 of 30 (83%) | **from the original README, not re-measured** |
 | CI pipeline duration | 132 s, all 4 jobs green (lint 23 s, test 30 s, audit 13 s, docker + Trivy 129 s; parallel) | **one run** (`93da6ba`), GitHub Actions API timestamps |
-| Full eval (answer accuracy, citation correctness) | **not measured** | |
+| Full eval, 35 questions (30 in-docs, 5 out-of-docs) | retrieval hit rate 100% (30/30), keyword match 100% (30/30), correct citations 100% (30/30), out-of-docs refusal 100% (5/5) | `eval/run_eval.py`, latest of 3 runs, 2026-12-15. Run 1 (121 chunks missing): 87% / 93% / 97% / 100%. Run 2 (full index, before the citation-checker fix): 100% / 100% / 97% / 100%. Keyword match is a proxy, not a human accuracy check |
+| Eval latency | average 2.0 s, P95 2.8 s | latest run, 4 HTTP 429 fallbacks; run 1 averaged 11.5 s with 9 read timeouts, so this depends on provider load |
 
 ## Before vs. after
 
@@ -111,7 +110,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | google-genai 3.x transport (httpx2) | n/a | handled (timeouts would otherwise bypass the fallback) |
 | Prompts | spread over 4 modules | one `prompts.py`, rules pinned by tests |
 | Missing index | crash at startup | starts, docs fall back to general chat |
-| Tests / coverage | 193 / 86.5% | 256 / 87.8% |
+| Tests / coverage | 193 / 86.5% | 263 / 87.9% |
 | Type checking | none | mypy, 0 errors |
 | Image size | 880 MB | 638 MB |
 | Image CVEs (known) | 10 Python + 31 fixable OS/Go HIGH | 4 Python (unfixed upstream) + 0 fixable HIGH/CRITICAL |
@@ -128,7 +127,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
   routed requests straight to the fallback.
 - Cut the Docker image by 27% (880 → 638 MB) and fixable HIGH/CRITICAL image vulnerabilities from 31 to 0 (Trivy) by
   removing unused dependencies and pip, applying Debian security updates and building actionlint with a current Go.
-- Raised the test suite from 193 to 256 tests (87.8% coverage) and added CI with mypy, actionlint, pip-audit,
+- Raised the test suite from 193 to 263 tests (87.9% coverage) and added CI with mypy, actionlint, pip-audit,
   container smoke tests and Trivy scanning on SHA-pinned GitHub Actions.
 
 ### LinkedIn post (draft)
@@ -141,7 +140,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 > while Gemini was failing, and in 4 seconds once the failed provider was benched.
 >
 > Also in this round: a 27% smaller Docker image (880 → 638 MB), 0 fixable HIGH/CRITICAL image CVEs in Trivy, a src/ package with a
-> uv lockfile, 256 tests at 87.8% coverage, and CI with mypy, pip-audit and Trivy.
+> uv lockfile, 263 tests at 87.9% coverage, and CI with mypy, pip-audit and Trivy.
 >
 > Stack: Python, FastAPI, Gemini, Groq, Ollama, ChromaDB, BM25, Docker, GitHub Actions.
 > #DevOps #RAG #LLM #Python #Docker #GitHubActions

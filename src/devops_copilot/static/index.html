@@ -242,6 +242,9 @@ function inline(text, sources) {
     .replace(/`([^`\n]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+  return html.split(/(<code>[\s\S]*?<\/code>)/).map((part, i) => i % 2 ? part : linkCitations(part, sources)).join("");
+}
+function linkCitations(html, sources) {
   return html.replace(/\[(\d+(?:\s*,\s*\d+)*)\]/g, (m, group) => {
     const links = group.split(",").map(x => Number(x.trim())).map(n => {
       const s = sources.find(x => x.n === n);
@@ -250,8 +253,17 @@ function inline(text, sources) {
     return links.every(Boolean) ? links.join("") : m;
   });
 }
+// Code is not prose: a YAML list such as [10, 12] inside a block or `backticks` is not a citation.
+function stripCode(text) {
+  let inCode = false;
+  return text.split("\n").map(line => {
+    const fence = /^\s*```\s*(.*)$/.exec(line);
+    if (fence) { inCode = !inCode; return inCode ? "" : fence[1]; }
+    return inCode ? "" : line;
+  }).join("\n").replace(/`[^`\n]+`/g, "");
+}
 function citedNumbers(text) {
-  return new Set([...text.matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)].flatMap(m => m[1].split(",").map(x => Number(x.trim()))));
+  return new Set([...stripCode(text).matchAll(/\[(\d+(?:\s*,\s*\d+)*)\]/g)].flatMap(m => m[1].split(",").map(x => Number(x.trim()))));
 }
 
 function tableHtml(rows, sources) {

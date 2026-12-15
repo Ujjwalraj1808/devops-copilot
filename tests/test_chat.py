@@ -107,6 +107,10 @@ def test_rewrite_only_when_history_exists(monkeypatch):
         ("[0] zero", False),
         ("Grouped [1, 2].", True),
         ("Grouped with a bad number [1, 3].", False),
+        ("Use a matrix [1].\n```yaml\nversion: [10, 12, 14]\n```", True),  # a YAML list is not a citation
+        ("Set `node: [20, 22]` in the matrix [2].", True),
+        ("```yaml\nversion: [1]\n```\nNo citation in the prose.", False),
+        ("```sh\ndocker build .\n``` [2]", True),  # models put a citation right after the closing fence
     ],
 )
 def test_check_citations(answer, ok):
