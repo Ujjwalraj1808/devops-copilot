@@ -4,6 +4,7 @@ import difflib
 import json
 import re
 import subprocess
+import textwrap
 from collections.abc import Iterator
 
 import yaml
@@ -15,15 +16,16 @@ EXPLAIN_PROMPT = prompts.WORKFLOW_EXPLAIN
 NO_FINDINGS = "actionlint and WorkflowTrim found no issues in this workflow."
 NO_SAFE_FIX = "no safe automatic fix"
 ACTIONLINT_TIMEOUT_SECONDS = 30
-FENCE_RE = re.compile(r"```[a-zA-Z]*\n(.*?)```", re.DOTALL)
-WORKFLOW_KEYS_RE = re.compile(r"^on:.*$", re.MULTILINE), re.compile(r"^jobs:.*$", re.MULTILINE)
+FENCE_RE = re.compile(r"^[ \t]*```[^\n`]*\n(.*?)^[ \t]*```", re.DOTALL | re.MULTILINE)
+# YAML 1.1 reads a bare `on` as true, so many people quote it: "on": and 'on': are the same key.
+WORKFLOW_KEYS_RE = tuple(re.compile(rf"^(?:{key}|\"{key}\"|'{key}')[ \t]*:", re.MULTILINE) for key in ("on", "jobs"))
 
 
 def extract_yaml(message: str) -> str | None:
-    """The fenced block (or whole message) if it looks like a workflow: top-level `on:` and `jobs:`."""
-    m = FENCE_RE.search(message)
-    text = m.group(1) if m else message
-    return text if all(r.search(text) for r in WORKFLOW_KEYS_RE) else None
+    """The first fenced block (or, without fences, the whole message) that has top-level `on:` and `jobs:` keys."""
+    message = message.replace("\r\n", "\n")
+    blocks = [textwrap.dedent(block) for block in FENCE_RE.findall(message)] or [message]
+    return next((block for block in blocks if all(key.search(block) for key in WORKFLOW_KEYS_RE)), None)
 
 
 def parse_yaml(text: str) -> dict:

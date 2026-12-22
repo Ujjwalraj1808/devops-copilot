@@ -26,6 +26,7 @@ CITATION_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # [1] and grouped forms l
 FENCE_RE = re.compile(r"^\s*```\s*(.*)$")
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 # Models paraphrase the exact NOT_FOUND sentence ("I couldn't find...", "The documentation does not contain...").
+REFUSAL_MAX_CHARS = 300
 REFUSAL_RE = re.compile(
     r"\b(?:couldn'?t|could not|can'?t|cannot|unable to) find\b"
     r"|\b(?:does not|doesn'?t|do not|don'?t) (?:contain|include|cover|mention)\b",
@@ -82,7 +83,12 @@ def check_citations(answer: str, source_count: int) -> bool:
 
 def is_refusal(answer: str) -> bool:
     """A short answer without citations that says the docs do not contain the answer."""
-    return not CITATION_RE.search(strip_code(answer)) and len(answer) < 300 and bool(REFUSAL_RE.search(answer))
+    return may_be_refusal(answer) and bool(REFUSAL_RE.search(answer))
+
+
+def may_be_refusal(partial: str) -> bool:
+    """False once an answer is too long, or has a citation, and so cannot turn out to be a refusal."""
+    return len(partial) < REFUSAL_MAX_CHARS and not CITATION_RE.search(strip_code(partial))
 
 
 def needs_rewrite(message: str) -> bool:
@@ -101,6 +107,7 @@ def chat_turn(
 
     When the index has nothing relevant, the answer is the exact NOT_FOUND sentence - unless `no_docs` is given, in
     which case its events are yielded instead (the assistant uses this to fall back to web search or general chat).
+    The same happens when chunks were found but the model says they do not contain the answer.
     """
     now = time.time()
     history = sessions.history(session_id, now)
@@ -129,12 +136,25 @@ def chat_turn(
     else:
         usage: dict = {}
         prompt = f"CONTEXT:\n{build_context(chunks)}\n\nQUESTION: {message}"
-        parts = []
+        parts: list[str] = []
+        # With a fallback, the start of the answer is held back until it cannot be a refusal any more, so the user
+        # does not see "I couldn't find this" followed by a different answer.
+        held = no_docs is not None
         for delta in providers.stream(SYSTEM_PROMPT, history, prompt, usage):
             parts.append(delta)
-            yield {"event": "delta", "text": delta}
+            if not held:
+                yield {"event": "delta", "text": delta}
+            elif not may_be_refusal(text := "".join(parts)):
+                held = False
+                yield {"event": "delta", "text": text}
         answer = "".join(parts)
         refused = is_refusal(answer)
+        if held and no_docs is not None:
+            if refused or not answer.strip():
+                stats["docs_refused"] = True
+                yield from no_docs()
+                return
+            yield {"event": "delta", "text": answer}
         citation_ok = True if refused else check_citations(answer, len(chunks))
         if refused:
             chunks = []  # a refusal has no sources to list

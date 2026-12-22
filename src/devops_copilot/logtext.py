@@ -68,7 +68,9 @@ def _from_both_ends(items: list[int]) -> Iterator[int]:
 
 def _error_lines(lines: list[str]) -> Iterator[int]:
     """Indexes of distinct error lines, the certain ones first. Lines that differ only in numbers count once."""
-    strong, weak, seen = [], [], set()
+    strong: list[int] = []
+    weak: list[int] = []
+    seen: set[str] = set()
     for i, line in enumerate(lines):
         if not is_error(line):
             continue

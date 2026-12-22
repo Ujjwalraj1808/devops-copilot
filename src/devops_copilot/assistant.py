@@ -1,7 +1,7 @@
 """The assistant pipeline: route a message, answer it, persist the exchange.
 
     message -> router.route -> docs (RAG, verified citations) | web (Google Search grounding)
-                              | code | files | general
+                              | code | files | diagnose | general
     A docs miss falls back to web search (DevOps topics) or general chat (everything else) unless the user forced
     "docs" mode, which keeps the strict "I couldn't find this in the documentation I have." behaviour.
 
@@ -23,6 +23,7 @@ log = logging.getLogger("devops_copilot")
 
 GENERAL_PROMPT = prompts.GENERAL
 CODE_PROMPT = prompts.CODE
+DIAGNOSE_PROMPT = prompts.DIAGNOSE
 FILES_PROMPT = prompts.FILES
 EMPTY_ANSWER = "The model returned an empty response. Please try again or rephrase the question."
 DOCS_MISS_NOTICE = "Not found in the indexed documentation, so this answer comes from a web search."
@@ -122,6 +123,8 @@ def run_turn(
         events = web_or_general(None, allow_fallback=(mode == "auto"))
     elif decision.name == "code":
         events = _llm_events(CODE_PROMPT, history, prompt, stats)
+    elif decision.name == "diagnose":
+        events = _llm_events(DIAGNOSE_PROMPT, history, prompt, stats)
     elif decision.name == "files":
         events = _llm_events(FILES_PROMPT, history, prompt, stats)
     else:

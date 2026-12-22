@@ -157,7 +157,7 @@ def parse_sse(body: str) -> list[dict]:
 
 def test_post_chat_streams_sse(client, monkeypatch):
     FakeGemini(monkeypatch)
-    r = client.post("/chat", json={"session_id": "s", "message": "q"})
+    r = client.post("/chat", json={"session_id": "s", "message": "q", "mode": "docs"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = parse_sse(r.text)
     assert [e["event"] for e in events] == ["delta", "delta", "done"]
@@ -236,3 +236,35 @@ def test_rewrite_asks_for_the_light_model(monkeypatch):
     _, _, sessions = run_turn(retriever, "first question")
     run_turn(retriever, "and the max?", sessions=sessions)
     assert seen == {"light": True}
+
+
+class PiecewiseGemini(FakeGemini):
+    """Streams the answer in small pieces, like a real model."""
+
+    def _stream(self, system, history, message, usage):
+        for i in range(0, len(self.answer), 7):
+            yield self.answer[i : i + 7]
+
+
+@pytest.mark.parametrize(
+    "refusal", [chat.NOT_FOUND, "The documentation does not mention this.", "I could not find that in the docs.", ""]
+)
+def test_model_refusal_uses_the_fallback_without_showing_the_refusal(monkeypatch, refusal):
+    PiecewiseGemini(monkeypatch, answer=refusal)
+    fallback = [{"event": "delta", "text": "From the web."}, {"event": "done", "sources": [], "citation_ok": True}]
+    stats = {}
+    events = list(chat.chat_turn("s", "q?", FakeRetriever(CHUNKS), chat.Sessions(), stats, lambda: iter(fallback)))
+    assert events == fallback and stats["docs_refused"] is True
+
+
+@pytest.mark.parametrize("answer", ["Use timeout-minutes. [1] More text follows here.", "word " * 100, "Short answer."])
+def test_real_answers_are_streamed_completely_when_a_fallback_exists(monkeypatch, answer):
+    PiecewiseGemini(monkeypatch, answer=answer)
+    events = list(chat.chat_turn("s", "q?", FakeRetriever(CHUNKS), chat.Sessions(), {}, lambda: iter(())))
+    assert "".join(e["text"] for e in events[:-1]) == answer and events[-1]["event"] == "done"
+
+
+def test_strict_docs_mode_still_shows_the_refusal(monkeypatch):
+    PiecewiseGemini(monkeypatch, answer=chat.NOT_FOUND)
+    events, _, _ = run_turn(FakeRetriever(CHUNKS))
+    assert "".join(e["text"] for e in events[:-1]) == chat.NOT_FOUND

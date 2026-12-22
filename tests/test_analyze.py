@@ -183,3 +183,27 @@ def test_chat_routes_invalid_workflow_yaml_to_400(client, monkeypatch):
     FakeWorkflowTrim(monkeypatch)
     r = client.post("/chat", json={"session_id": "s", "message": "```yaml\n" + INVALID + "```"})
     assert r.status_code == 400 and "Invalid YAML" in r.json()["detail"]
+
+
+WORKFLOW_BODY = "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+
+
+@pytest.mark.parametrize("on", ['"on": push', "'on': push", "on: push", "on : push", '"on":\n  push:'])
+def test_extract_yaml_accepts_quoted_on(on):
+    text = f"{on}\n{WORKFLOW_BODY}"
+    assert analyze.extract_yaml(text) == text
+    assert analyze.extract_yaml(f"check this\n```yaml\n{text}```") == text
+
+
+def test_extract_yaml_finds_the_workflow_among_several_fences():
+    text = f"on: push\n{WORKFLOW_BODY}"
+    message = f"I ran\n```bash\nnpm ci\n```\nwith\n```yaml title=ci.yml\n{text}```\nand\n```\nok\n```"
+    assert analyze.extract_yaml(message) == text
+    assert analyze.extract_yaml(message.replace("\n", "\r\n")) == text
+    assert (
+        analyze.extract_yaml("- item\n  ```yaml\n" + "".join(f"  {x}\n" for x in text.splitlines()) + "  ```") == text
+    )
+
+
+def test_extract_yaml_ignores_messages_without_a_workflow():
+    assert analyze.extract_yaml("```yaml\nservices:\n  a: 1\n```\n```\non: x\n```") is None
