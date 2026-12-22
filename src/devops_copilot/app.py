@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Path, Request
+from fastapi import FastAPI, HTTPException, Path, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -41,6 +41,7 @@ from devops_copilot import (
     files,
     gemini,
     ghlogs,
+    metrics,
     netguard,
     retrieval,
     router,
@@ -58,7 +59,7 @@ MAX_FILES_PER_CONVERSATION = 10
 OWNER_COOKIE = "dc_owner"
 OWNER_COOKIE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # secrets.token_urlsafe(32)
 OWNER_COOKIE_MAX_AGE = 365 * 86400
-NO_COOKIE_ROUTES = ("/health", "/ready")  # polled by monitors, never by a browser that owns chats
+NO_COOKIE_ROUTES = ("/health", "/ready", "/metrics")  # polled by monitors, never by a browser that owns chats
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -84,6 +85,7 @@ def log_request(route: str, status: int, started: float, stats: dict) -> None:
     if "route" in stats:  # the assistant route (docs/web/...) must not overwrite the HTTP route
         fields["route"], fields["assistant_route"] = route, stats["route"]
     log.info("request", extra={"fields": fields})
+    metrics.observe(route, status, time.perf_counter() - started, stats)
 
 
 class RateLimiter:
@@ -327,6 +329,15 @@ def ready():
         return JSONResponse({"status": "unavailable", "database": "error", "docs_index": index_status}, status_code=503)
     status = "ready" if index_status["state"] == "ready" else "degraded"
     return {"status": status, "database": "ok", "docs_index": index_status}
+
+
+@app.get("/metrics", include_in_schema=False)
+def get_metrics(request: Request):
+    """For Prometheus. 404 without the token, so that a scan does not learn that the endpoint exists."""
+    if not metrics.allowed(request.headers.get("authorization", "")):
+        raise HTTPException(404)
+    body, content_type = metrics.render(app.state.retriever.status()["chunks"])
+    return Response(body, media_type=content_type)
 
 
 @app.post("/chat")

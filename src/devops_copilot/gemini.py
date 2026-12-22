@@ -10,7 +10,7 @@ import httpx
 from google import genai
 from google.genai import errors, types
 
-from devops_copilot import config
+from devops_copilot import config, timelimit
 from devops_copilot.errors import ProviderError
 
 log = logging.getLogger("devops_copilot.gemini")
@@ -135,9 +135,15 @@ def with_fallback(call, light: bool = False):
             return call(model)
         except FALLBACK_ERRORS as e:
             _note_quota(model, e)
-            if not is_retryable(e) or i == len(models) - 1:
+            if not is_retryable(e) or i == len(models) - 1 or timelimit.expired():
                 raise
             log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])
+
+
+def _http_options() -> types.HttpOptions | None:
+    """A shorter timeout when little of the time budget is left; otherwise the client's own options apply."""
+    seconds = timelimit.cap(config.GEMINI_TIMEOUT_SECONDS)
+    return types.HttpOptions(timeout=int(seconds * 1000)) if seconds < config.GEMINI_TIMEOUT_SECONDS else None
 
 
 def generate(system: str, history: list[dict], message: str, light: bool = False) -> str:
@@ -146,7 +152,7 @@ def generate(system: str, history: list[dict], message: str, light: bool = False
         lambda model: client().models.generate_content(
             model=model,
             contents=to_contents(history, message),
-            config=types.GenerateContentConfig(system_instruction=system),
+            config=types.GenerateContentConfig(system_instruction=system, http_options=_http_options()),
         ),
         light,
     )
@@ -155,15 +161,18 @@ def generate(system: str, history: list[dict], message: str, light: bool = False
 
 def generate_grounded(system: str, history: list[dict], message: str):
     """One non-streaming call with Google Search grounding; returns the full SDK response."""
-    return with_fallback(
-        lambda model: client().models.generate_content(
-            model=model,
-            contents=to_contents(history, message),
-            config=types.GenerateContentConfig(
-                system_instruction=system, tools=[types.Tool(google_search=types.GoogleSearch())]
-            ),
+    with timelimit.until(time.monotonic() + config.LLM_BUDGET_SECONDS):
+        return with_fallback(
+            lambda model: client().models.generate_content(
+                model=model,
+                contents=to_contents(history, message),
+                config=types.GenerateContentConfig(
+                    system_instruction=system,
+                    http_options=_http_options(),
+                    tools=[types.Tool(google_search=types.GoogleSearch())],
+                ),
+            )
         )
-    )
 
 
 def stream(system: str, history: list[dict], message: str, usage: dict) -> Iterator[str]:
@@ -177,7 +186,7 @@ def stream(system: str, history: list[dict], message: str, usage: dict) -> Itera
             chunks = client().models.generate_content_stream(
                 model=model,
                 contents=to_contents(history, message),
-                config=types.GenerateContentConfig(system_instruction=system),
+                config=types.GenerateContentConfig(system_instruction=system, http_options=_http_options()),
             )
             for chunk in chunks:
                 if chunk.text:
@@ -189,6 +198,6 @@ def stream(system: str, history: list[dict], message: str, usage: dict) -> Itera
             return
         except FALLBACK_ERRORS as e:
             _note_quota(model, e)
-            if started or not is_retryable(e) or i == len(models) - 1:
+            if started or not is_retryable(e) or i == len(models) - 1 or timelimit.expired():
                 raise
             log.warning("model %s failed (%s); falling back to %s", model, _describe(e), models[i + 1])

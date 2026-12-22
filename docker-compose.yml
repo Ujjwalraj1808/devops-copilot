@@ -15,6 +15,7 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-} # optional, read-only: logs from an Actions run URL
       ALLOW_PRIVATE_REPOS: ${ALLOW_PRIVATE_REPOS:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      METRICS_TOKEN: ${METRICS_TOKEN:-} # turns on /metrics for callers that send this token
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-} # set it when Caddy/nginx is in front (see DEPLOY.md)
     extra_hosts:
       - "host.docker.internal:host-gateway" # reach Ollama running on the host (Linux; Docker Desktop has it built in)
@@ -28,3 +29,36 @@ services:
       timeout: 5s
       start_period: 20s
       retries: 3
+
+  # Optional: METRICS_TOKEN=... GRAFANA_ADMIN_PASSWORD=... docker compose --profile monitoring up
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [monitoring]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    secrets: [metrics_token]
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-} # empty: Grafana's own default, change it at the first login
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./monitoring/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./monitoring/dashboard.json:/etc/dashboards/dashboard.json:ro
+      - grafana:/var/lib/grafana
+    depends_on: [prometheus]
+    restart: unless-stopped
+
+secrets:
+  metrics_token:
+    environment: METRICS_TOKEN
+
+volumes:
+  prometheus:
+  grafana:

@@ -22,7 +22,7 @@ from typing import Protocol
 
 import httpx
 
-from devops_copilot import config, gemini
+from devops_copilot import config, gemini, timelimit
 from devops_copilot.errors import ProviderError
 
 log = logging.getLogger("devops_copilot.providers")
@@ -70,7 +70,7 @@ class OpenAICompatProvider:
 
     def _client(self) -> httpx.Client:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        timeout = httpx.Timeout(self.timeout_seconds, connect=5.0)
+        timeout = httpx.Timeout(timelimit.cap(self.timeout_seconds), connect=5.0)
         return httpx.Client(
             base_url=self.base_url.rstrip("/"), headers=headers, timeout=timeout, transport=self.transport
         )
@@ -85,7 +85,7 @@ class OpenAICompatProvider:
         if isinstance(exc, httpx.HTTPStatusError):
             return ProviderError(self.name, f"HTTP {exc.response.status_code}", exc.response.status_code)
         if isinstance(exc, httpx.TimeoutException):
-            return ProviderError(self.name, f"timed out after {self.timeout_seconds:g} s")
+            return ProviderError(self.name, "timed out")
         if isinstance(exc, httpx.ConnectError):
             return ProviderError(self.name, f"not reachable at {self.base_url}")
         return ProviderError(self.name, type(exc).__name__)
@@ -210,20 +210,33 @@ def _answered(provider: LLMProvider, usage: dict) -> None:
         usage["provider_notice"] = _notice(provider, first)
 
 
+def _out_of_time() -> ProviderError:
+    return ProviderError("llm", f"no answer within {config.LLM_BUDGET_SECONDS} s")
+
+
 def stream(system: str, history: list[dict], message: str, usage: dict) -> Iterator[str]:
     order = _attempt_order()
+    deadline = time.monotonic() + config.LLM_BUDGET_SECONDS
     for i, provider in enumerate(order):
         last = i == len(order) - 1
-        started = False
         try:
-            for delta in provider.stream(system, history, message, usage):
-                started = True
-                yield delta
+            with timelimit.until(deadline):  # ends with the first text, see timelimit.py
+                deltas = iter(provider.stream(system, history, message, usage))
+                first = next(deltas, None)
         except FAILOVER_ERRORS as e:
-            _failed(provider, e, None if started or last else order[i + 1])
-            if started or last:
+            _failed(provider, e, None if last else order[i + 1])
+            if last:
                 raise
+            if time.monotonic() >= deadline:
+                raise _out_of_time() from e
             continue
+        try:
+            if first is not None:
+                yield first
+                yield from deltas
+        except FAILOVER_ERRORS as e:
+            _failed(provider, e, None)
+            raise
         _answered(provider, usage)
         return
 
@@ -231,14 +244,18 @@ def stream(system: str, history: list[dict], message: str, usage: dict) -> Itera
 def generate(system: str, history: list[dict], message: str, light: bool = False) -> str:
     """Non-streaming answer from the chain. `light=True` marks a small task that a smaller model can do."""
     order = _attempt_order()
+    deadline = time.monotonic() + config.LLM_BUDGET_SECONDS
     for i, provider in enumerate(order):
         last = i == len(order) - 1
         try:
-            text = provider.generate(system, history, message, light=light)
+            with timelimit.until(deadline):
+                text = provider.generate(system, history, message, light=light)
         except FAILOVER_ERRORS as e:
             _failed(provider, e, None if last else order[i + 1])
             if last:
                 raise
+            if time.monotonic() >= deadline:
+                raise _out_of_time() from e
             continue
         _answered(provider, {})
         return text

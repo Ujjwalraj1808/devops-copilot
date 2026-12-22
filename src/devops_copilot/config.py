@@ -39,6 +39,9 @@ OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "llama3.2:3b"
 OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS") or 300)  # CPU-only laptops are slow
 # After a provider fails, try it last for this long (it is still tried if everything else fails too).
 PROVIDER_COOLDOWN_SECONDS = int(os.environ.get("PROVIDER_COOLDOWN_SECONDS") or 120)
+# All models and providers of one call together, until its first text arrives. Long enough for the slowest measured local
+# answer (Ollama on a CPU-only laptop: 166 s) after a failed Gemini attempt; without it the timeouts add up to 460 s.
+LLM_BUDGET_SECONDS = int(os.environ.get("LLM_BUDGET_SECONDS") or 240)
 # Per-request timeout for Gemini calls; a timeout counts like a 503 and moves on to the next fallback model.
 GEMINI_TIMEOUT_SECONDS = int(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 25)
 # SDK-level attempts per call. 1 = no hidden retries: an overloaded model hands over at once to the next Gemini model
