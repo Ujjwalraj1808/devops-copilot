@@ -13,6 +13,7 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-} # set it when Caddy/nginx is in front (see DEPLOY.md)
     extra_hosts:
       - "host.docker.internal:host-gateway" # reach Ollama running on the host (Linux; Docker Desktop has it built in)
     volumes:

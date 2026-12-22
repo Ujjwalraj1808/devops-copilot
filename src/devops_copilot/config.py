@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 
+from devops_copilot import netguard
+
 # Model IDs checked against ai.google.dev docs on 2026-10-18 (both listed there).
 CHAT_MODEL = os.environ.get("CHAT_MODEL") or "gemini-3.8-flash"
 # Tried in order when CHAT_MODEL answers 429/5xx (e.g. "high demand" 503). Comma-separated override: CHAT_FALLBACK_MODELS.
@@ -52,7 +54,9 @@ SOURCES = ("github_actions", "docker", "aws")
 AWS_URLS_FILE = "urls.json"  # inside DOCS_DIR/aws: {"relative/path.md": "https://..."}
 
 STATIC_DIR = Path(__file__).parent / "static"
-RATE_LIMIT_PER_MINUTE = 20  # per client IP, on /chat and /analyze
+RATE_LIMIT_PER_MINUTE = 20  # per client IP, on /chat, /analyze and /upload
+# Reverse proxies (addresses or CIDR ranges) whose X-Forwarded-For / X-Forwarded-Proto headers are believed. Empty: none.
+TRUSTED_PROXIES = netguard.parse_networks(os.environ.get("TRUSTED_PROXIES") or "")
 DATA_DIR = Path(os.environ.get("DATA_DIR") or "data")
 CHROMA_DIR = DATA_DIR / "chroma"
 BM25_PATH = DATA_DIR / "bm25.pkl"

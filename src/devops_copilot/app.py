@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field, field_validator
 
-from devops_copilot import analyze, assistant, chat, config, files, gemini, retrieval, store
+from devops_copilot import analyze, assistant, chat, config, files, gemini, netguard, retrieval, store
 from devops_copilot.errors import ProviderError
 
 log = logging.getLogger("devops_copilot")
@@ -71,14 +71,25 @@ def log_request(route: str, status: int, started: float, stats: dict) -> None:
 
 
 class RateLimiter:
-    """Sliding-window limit of RATE_LIMIT_PER_MINUTE requests per client IP."""
+    """Sliding-window limit of RATE_LIMIT_PER_MINUTE requests per client IP. Idle clients are forgotten once a minute."""
+
+    WINDOW_SECONDS = 60
 
     def __init__(self):
         self._hits: dict[str, deque[float]] = {}
+        self._next_sweep = 0.0
+
+    def _sweep(self, now: float) -> None:
+        idle = [ip for ip, window in self._hits.items() if not window or now - window[-1] >= self.WINDOW_SECONDS]
+        for ip in idle:
+            del self._hits[ip]
+        self._next_sweep = now + self.WINDOW_SECONDS
 
     def allow(self, ip: str, now: float) -> bool:
+        if now >= self._next_sweep:
+            self._sweep(now)
         window = self._hits.setdefault(ip, deque())
-        while window and now - window[0] >= 60:
+        while window and now - window[0] >= self.WINDOW_SECONDS:
             window.popleft()
         if len(window) >= config.RATE_LIMIT_PER_MINUTE:
             return False
@@ -103,12 +114,22 @@ app = FastAPI(title="DevOps Copilot", lifespan=lifespan)
 
 
 def client_ip(request: Request) -> str:
-    """The peer address; ASGI servers may omit it (e.g. some test transports), so fall back to a fixed key."""
-    return request.client.host if request.client else "unknown"
+    """The rate-limit key; forwarded headers count only when they come from a configured proxy."""
+    peer = request.client.host if request.client else None
+    return netguard.client_address(peer, request.headers.getlist("x-forwarded-for"), config.TRUSTED_PROXIES)
 
 
 def is_https(request: Request) -> bool:
+    peer = request.client.host if request.client else None
+    if netguard.from_trusted_proxy(peer, config.TRUSTED_PROXIES):
+        forwarded = request.headers.get("x-forwarded-proto", "").rsplit(",", 1)[-1].strip().lower()
+        if forwarded:
+            return forwarded == "https"
     return request.url.scheme == "https"
+
+
+def body_limit(path: str) -> int:
+    return MAX_UPLOAD_BODY_BYTES if path == "/upload" else MAX_BODY_BYTES
 
 
 def owner_store(request: Request) -> store.OwnerStore:
@@ -124,14 +145,18 @@ def writable_store(request: Request, conversation_id: str) -> store.OwnerStore:
     return owned
 
 
+# Added before `guard`, so it runs inside it: an error raised while reading the body must not cross guard's task group,
+# which would wrap it and turn the 413 into a 400.
+app.add_middleware(netguard.BodyLimit, limit_for=body_limit)
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     """Body-size limit, per-IP rate limit and security headers."""
     path = request.url.path
-    limit = MAX_UPLOAD_BODY_BYTES if path == "/upload" else MAX_BODY_BYTES
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > limit:
-        return JSONResponse({"detail": "Request body is too large."}, status_code=413)
+    if declared.isdigit() and int(declared) > body_limit(path):
+        return JSONResponse({"detail": netguard.BODY_TOO_LARGE}, status_code=413)
     if path in RATE_LIMITED_ROUTES and not app.state.rate_limiter.allow(client_ip(request), time.time()):
         log_request(path, 429, time.perf_counter(), {})
         detail = f"Rate limit exceeded: at most {config.RATE_LIMIT_PER_MINUTE} requests per minute per IP. Try again shortly."
