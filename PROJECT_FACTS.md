@@ -3,7 +3,8 @@
 Factual record for GitHub, LinkedIn and the resume. Every number below was measured on 2026-12-08 on the dev laptop
 (Windows 11, i5-1135G7 4 cores, 16 GB RAM, no GPU, Docker Desktop 29.8.2) unless stated otherwise, with the method
 next to it. "Before" = the project as found (git commit `a5df2b7`); "after" = branch `upgrade/modernize`.
-Anything not measured says **not measured**.
+Anything not measured says **not measured**. Test counts and coverage below are from that date; current ones are in
+UPGRADE_PROGRESS.md.
 
 ## What it is
 
@@ -51,17 +52,18 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - Gemini model-level fallback (3 models) on 429/5xx/timeouts/network errors
 - All prompts centralized in `prompts.py` with tests pinning their key rules
 - Per-IP rate limit, body-size limits, security headers (CSP), JSON request logs without user text or keys
-- `/health` endpoint; app starts without a built index
+- `/health` and `/ready` endpoints; app starts without a built index and the UI says so
 - Incremental ingest (only new/changed chunks embedded) with free-tier quota handling
 - One-command key setup (`scripts/configure.py`): hidden input, live key checks, writes `.env`, picks a free port
 - Docker image + Compose one-command run; CI with lint, type check, tests + coverage floor, dependency audit, image
   smoke test, Trivy scan
 
 ### NOT implemented (or not verified)
-- User accounts / authentication (anyone with a conversation id can read it)
+- User accounts / authentication (chats belong to an anonymous browser cookie)
 - Persistent or multi-process rate limiting and docs sessions (in memory, single process)
 - A total time budget across the whole provider chain (each provider has its own timeout)
-- CI on GitHub — **not run yet** (repository not pushed)
+- A deployment on AWS: DEPLOY.md is a guide, no deployment was measured
+- AWS documentation: only two short example notes are indexed
 - Kubernetes / Terraform / Helm — none in this project
 - Fresh UI screenshots (existing ones predate the redesign)
 

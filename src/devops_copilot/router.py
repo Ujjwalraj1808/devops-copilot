@@ -1,7 +1,7 @@
 """Query routing: decide which pipeline answers a message. Heuristics only - no extra LLM call, no extra latency.
 
 Routes
-  docs     DevOps documentation RAG (GitHub Actions / Docker / AWS) with verified [n] citations.
+  docs     DevOps documentation RAG (GitHub Actions / Docker) with verified [n] citations.
   web      Gemini with Google Search grounding, cited sources, for fresh or external facts.
   diagnose A pasted build / deploy failure: root cause and fix from the error text itself.
   code     Programming and debugging help (no documentation citations required).

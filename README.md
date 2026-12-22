@@ -1,6 +1,6 @@
 # DevOps Copilot
 
-[![CI](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml)
+[![CI](https://github.com/Ujjwalraj1808/devops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/Ujjwalraj1808/devops-copilot/actions/workflows/ci.yml)
 
 A chatbot that answers GitHub Actions and Docker questions **only from the official documentation**, with
 verified citations, and analyzes a pasted GitHub Actions workflow with [actionlint](https://github.com/rhysd/actionlint)
@@ -22,8 +22,9 @@ back Gemini → Groq → a local Ollama model.
   timeout, bad key, not running) hands over to the next one, and the UI says which one answered.
 - **Attachments:** PDF, DOCX, text and code (up to 3 per message, 10 per chat), parsed with size/page/zip-bomb limits.
 - **Saved conversations** in SQLite (purged after 30 days), streaming UI over Server-Sent Events, dark mode, mobile layout.
-- **Operations:** per-IP rate limit, body-size limits, security headers (CSP), one JSON log line per request (never the
-  message text or keys), `/health` endpoint, Docker healthcheck.
+- **Private chats without accounts:** each browser gets a random HttpOnly cookie and sees only its own conversations.
+- **Operations:** per-IP rate limit (also behind a trusted proxy), body-size limits, security headers (CSP), one JSON log line per request (never the
+  message text or keys), `/health` and `/ready` endpoints, Docker healthcheck.
 
 ## Architecture
 
@@ -73,8 +74,9 @@ key. Standard library only: no install needed first.
 docker compose up --build     # then open the URL printed by configure.py (http://127.0.0.1:8000 by default)
 ```
 
-The container starts even without a built index (docs answers then fall back to general chat). To build the index
-inside the container: `./fetch_docs.sh && docker compose run --rm copilot python -m devops_copilot.ingest`.
+The container starts even without a docs index; the page then says so, and DevOps questions are answered from web search
+or general knowledge. Get the index with `docker compose run --rm copilot python -m devops_copilot.index_bundle download`
+(see [Docs index](#docs-index)), then restart.
 
 ### Option B: local with uv
 
@@ -86,7 +88,8 @@ uv run uvicorn devops_copilot.app:app --env-file .env     # http://127.0.0.1:800
 ```
 
 Check it is up:
-`curl http://127.0.0.1:8000/health` → `{"status":"ok"}`.
+`curl http://127.0.0.1:8000/health` → `{"status":"ok"}`. `/ready` also reports the database and the docs index
+(`missing`, `partial` or `ready`); its status is `degraded` while the index is not complete.
 
 ### Free fallbacks for when Gemini is busy or out of quota
 
@@ -114,6 +117,7 @@ and never logged.
 | `OLLAMA_MODEL` | `llama3.2:3b` | Local model; must be pulled first. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Compose sets `http://host.docker.internal:11434/v1`. |
 | `OLLAMA_TIMEOUT_SECONDS` | `300` | Local models on CPU are slow. |
+| `TRUSTED_PROXIES` | – | Addresses or CIDR ranges of your reverse proxy. Only their `X-Forwarded-For` / `-Proto` headers are believed; without it all users behind the proxy share one rate limit. |
 | `DATA_DIR` / `ASSISTANT_DB` | `data` / `data/assistant.db` | Index and SQLite locations. |
 
 Embeddings always use `gemini-embedding-2` (`config.EMBEDDING_MODEL`); changing it requires re-indexing.
@@ -127,15 +131,28 @@ Embeddings always use `gemini-embedding-2` (`config.EMBEDDING_MODEL`); changing 
 - **401/403**: the key is wrong or revoked; fix `.env` and restart.
 - **"ollama: not reachable"**: Ollama is not running (start the Ollama app) or the model is not pulled.
 
-## Building the docs index
+## Docs index
+
+The quick way is to download a prebuilt index (27 MB) from this repository's GitHub Releases:
+
+```bash
+uv run python -m devops_copilot.index_bundle download    # add --replace to overwrite an existing index
+```
+
+The file is checked against the SHA-256 in `src/devops_copilot/docs_index.json` before it is used. It holds plain data
+(text and vectors), no pickle files. The licences of the documentation are in
+[DOCS_LICENSES.md](src/devops_copilot/DOCS_LICENSES.md). You still need a Gemini key, because each question is embedded.
+
+To build it yourself:
 
 ```bash
 ./fetch_docs.sh                          # GitHub Actions + Docker docs into docs_source/ (Git Bash on Windows)
 uv run python -m devops_copilot.ingest   # embeds new chunks only; re-running adds no duplicates
 ```
 
-AWS docs: put Markdown files under `docs_source/aws/` and map each file to its public URL in
-`docs_source/aws/urls.json`, then run ingest again.
+AWS is not covered: the repository only has two short AWS notes (S3 buckets, EC2 instance types) as an example of adding
+your own pages. To add more, put Markdown files under `docs_source/aws/`, map each file to its public URL in
+`docs_source/aws/urls.json` and run ingest again. These files are never part of the published index.
 
 Ingest sends one embedding request per chunk (~2,200 for all docs). On the Gemini free tier (100 embed requests per
 minute, 1,000 per day) per-minute 429s are retried automatically; when the daily quota runs out, ingest stops cleanly,
@@ -156,14 +173,17 @@ Project layout:
 ```
 src/devops_copilot/
   app.py          FastAPI app: routes, SSE, rate limit, security headers, JSON logs
-  router.py       heuristic routing (docs / web / code / files / general)
+  router.py       heuristic routing (docs / web / diagnose / code / files / general)
   assistant.py    runs a routed turn and saves it
   chat.py         docs RAG turn: rewrite, retrieve, stream, citation check
   retrieval.py    hybrid search (Chroma + BM25 + RRF)
   providers.py    LLM chain: Gemini -> Groq -> Ollama (OpenAI-compatible client)
   gemini.py       Gemini SDK calls: embeddings, chat, Google Search grounding
   prompts.py      every system prompt
-  web.py analyze.py files.py store.py ingest.py clean.py config.py errors.py
+  index_bundle.py download / restore / pack a prebuilt docs index
+  netguard.py     client address behind a proxy, body limit
+  logtext.py      shortens long logs around their errors
+  web.py analyze.py files.py store.py ingest.py keyword_index.py clean.py config.py errors.py
   workflowtrim/   vendored WorkflowTrim detector + repair (MIT)
   static/         single-page UI
 tests/            pytest suite;  eval/  retrieval/answer evaluation
@@ -176,7 +196,8 @@ tests/            pytest suite;  eval/  retrieval/answer evaluation
   Third-party actions are pinned to commit SHAs.
 - `eval.yml`: runs the evaluation, manually only (Actions tab → Eval → Run workflow); needs the `GEMINI_API_KEY`
   secret and more embedding quota than the free tier's daily limit.
-- `refresh-docs.yml`: weekly docs refresh + ingest (skipped on forks' schedules).
+- `refresh-docs.yml`: weekly docs refresh (skipped on forks' schedules). It restores the previous index, embeds only new
+  and changed chunks, and fails when the index is incomplete; the next run continues from the saved part.
 
 ## WorkflowTrim
 
@@ -221,9 +242,10 @@ EC2 + Docker Compose + Caddy (HTTPS): see [DEPLOY.md](DEPLOY.md).
 ## Limitations
 
 - Only the fetched folders are indexed: `content/actions` of github/docs; Docker Build, Engine, Compose manuals and the
-  Dockerfile reference. AWS docs must be added by hand. The full index is 2,221 chunks from 497 pages; the free
+  Dockerfile reference. AWS is not covered. The full index is 2,221 chunks from 497 pages; the free
   embedding quota can need more than one day to build it.
-- No user authentication: anyone who knows a conversation id can read it. Run it for a single user or a trusted network.
+- No accounts. Chats belong to a random cookie in the browser: clearing cookies loses access to them, and there is no
+  way to open them on another device. Anyone who can use the server can spend your LLM quota.
 - Rate limits and docs-chat sessions are in memory: one process, lost on restart.
 - The "not found" decision uses one similarity threshold (`SIMILARITY_THRESHOLD = 0.70`), tuned on a partial index.
 - Answer latency is dominated by the LLM provider; a small local model is slower and follows the citation format less

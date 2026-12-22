@@ -3,7 +3,7 @@
 Memory for future sessions. Keep it short and true; update it when something here changes.
 
 ## Purpose
-Docs-grounded DevOps assistant. Answers GitHub Actions / Docker / AWS questions only from the official docs with
+Docs-grounded DevOps assistant. Answers GitHub Actions / Docker questions only from the official docs with
 verified `[n]` citations (hybrid RAG), analyzes pasted GitHub Actions workflows (actionlint + vendored WorkflowTrim,
 with a repair diff), and doubles as a general assistant (web search, code help, file Q&A). FastAPI backend + a
 single-page SSE UI.
@@ -18,7 +18,7 @@ Docker multi-stage, GitHub Actions, Trivy.
 ## Layout
 `src/devops_copilot/` is the package (flat modules); `tests/` (pytest, imports `devops_copilot.*`, helpers imported
 across test files, e.g. `from test_chat import FakeGemini`); `eval/` (run_eval.py + questions.jsonl);
-`docs_source/` (fetched docs, mostly git-ignored; `aws/` is committed); `data/` (Chroma index, `bm25.pkl`,
+`docs_source/` (fetched docs, mostly git-ignored; `aws/` is committed); `data/` (Chroma index, `bm25.json`,
 `assistant.db`; git-ignored, bind-mounted in Docker). `tmp/` is old local scratch: git-ignored, never commit it.
 
 Request flow: `app.py` (`/chat` SSE) → workflow YAML? `analyze.py` : `assistant.run_turn` → `router.route`
@@ -35,6 +35,7 @@ docker compose up --build                             # one-command run (reads .
 uv run pytest --cov                                   # tests + coverage (floor 85% in pyproject)
 uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run actionlint
 ./fetch_docs.sh && uv run python -m devops_copilot.ingest   # (re)build the index; incremental
+uv run python -m devops_copilot.index_bundle download|pack   # prebuilt index: get it / write release files to dist/
 uv run python eval/run_eval.py                        # full eval; needs GEMINI_API_KEY, costs quota
 ```
 
@@ -51,6 +52,9 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   Groq/Ollama are tested with `httpx.MockTransport`. Tests also use a temp `ASSISTANT_DB`.
 - `scripts/configure.py` is stdlib-only on purpose (runs before any install). Its HTTP checks must send a
   User-Agent: Groq's Cloudflare blocks urllib's default one with 403 / error 1010 (seen 2026-12-08).
+- Behind a proxy set `TRUSTED_PROXIES`; `netguard.client_address` reads X-Forwarded-For from the right.
+- Never unpickle: the keyword index is JSON, and the published bundle holds plain data only (Chroma's own files include a
+  pickle). A new release needs its URL and SHA-256 in `src/devops_copilot/docs_index.json`.
 - Commit after each step; never commit `.env`, `tmp/`, `data/`, PDFs.
 
 ## Decisions (2026-12-08 modernization, branch `upgrade/modernize`)
@@ -100,6 +104,7 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   (UI shows the citation warning). A larger local model would cite better but be slower.
 - A freshly started process has no cool-down state, so its first request still waits for Gemini's timeout.
 - Groq default `qwen/qwen3.8-27b` verified live on 2026-12-08 (`llama-3.3-70b-versatile` was not offered to the key). Groq's catalogue changes; check `GET /openai/v1/models` if Groq calls fail with 404.
-- No auth; in-memory rate limiter and docs sessions (single process).
+- No accounts: chats belong to the `dc_owner` cookie (only its SHA-256 is stored, `store.OwnerStore`); chats from before
+  that have an empty owner and stay hidden. In-memory rate limiter and docs sessions (single process).
 - Repo: https://github.com/Ujjwalraj1808/devops-copilot (public, `main`). CI green since `93da6ba`: 132 s total, one
   run (lint 23 s, test 30 s, audit 13 s, docker 129 s; jobs run in parallel).
