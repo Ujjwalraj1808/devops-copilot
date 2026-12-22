@@ -33,7 +33,7 @@ uv sync                                               # install (uv: pip install
 uv run uvicorn devops_copilot.app:app --env-file .env # run locally on :8000
 docker compose up --build                             # one-command run (reads .env)
 uv run pytest --cov                                   # tests + coverage (floor 85% in pyproject)
-uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run actionlint
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run actionlint && uv run zizmor --offline .github
 ./fetch_docs.sh && uv run python -m devops_copilot.ingest   # (re)build the index; incremental
 uv run python -m devops_copilot.index_bundle download|pack   # prebuilt index: get it / write release files to dist/
 uv run python eval/run_eval.py                        # full eval; needs GEMINI_API_KEY, costs quota
@@ -55,6 +55,9 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
 - Behind a proxy set `TRUSTED_PROXIES`; `netguard.client_address` reads X-Forwarded-For from the right.
 - Never unpickle: the keyword index is JSON, and the published bundle holds plain data only (Chroma's own files include a
   pickle). A new release needs its URL and SHA-256 in `src/devops_copilot/docs_index.json`.
+- `analyze.lint` runs actionlint (errors), zizmor (security) and WorkflowTrim (waste); a missing tool is reported in
+  `tools`, never raised. LLM patches are labelled "AI suggestion" and count as verified only without new findings.
+- Actions are pinned to commit SHAs; Dependabot updates them.
 - Commit after each step; never commit `.env`, `tmp/`, `data/`, PDFs.
 
 ## Decisions (2026-12-08 modernization, branch `upgrade/modernize`)

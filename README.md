@@ -14,7 +14,7 @@ back Gemini → Groq → a local Ollama model.
   Reciprocal Rank Fusion. Every factual sentence carries a `[n]` citation; answers whose citations do not match the
   retrieved sources are flagged. Questions the docs cannot answer get exactly:
   *"I couldn't find this in the documentation I have."*
-- **Workflow analysis.** Paste a workflow: actionlint issues, WorkflowTrim smells, a safe automatic repair as a diff,
+- **Workflow analysis.** Paste a workflow: errors (actionlint), security findings (zizmor, offline), waste (WorkflowTrim), a safe automatic repair as a diff,
   and a plain-language explanation.
 - **Chat modes:** Auto (heuristic routing, no extra LLM call), DevOps docs only, Web search (Gemini + Google Search
   grounding, cited), Code & debugging, General chat, Analyze workflow.
@@ -37,7 +37,7 @@ flowchart LR
     end
     UI[Web UI<br/>SSE stream] -->|POST /chat| API[FastAPI app.py]
     API --> RO{router.py<br/>heuristics}
-    RO -->|workflow YAML| AN[analyze.py<br/>actionlint + WorkflowTrim + diff]
+    RO -->|workflow YAML| AN[analyze.py<br/>actionlint + zizmor + WorkflowTrim + diff]
     RO -->|docs| RT[retrieval.py<br/>vector top10 + BM25 top10 → RRF top 6]
     RO -->|web| WS[web.py<br/>Gemini + Google Search grounding]
     RO -->|code / files / general| PR
@@ -166,6 +166,7 @@ uv run pytest --cov              # tests (LLM, embedding and HTTP calls are fake
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                      # type check src/ and eval/
 uv run actionlint                # lint the GitHub workflows
+uv run zizmor --offline .github  # security checks for the workflows
 ```
 
 Project layout:
@@ -191,7 +192,7 @@ tests/            pytest suite;  eval/  retrieval/answer evaluation
 
 ### CI/CD (`.github/workflows/`)
 
-- `ci.yml` (PRs and pushes to `main`): ruff, mypy, actionlint; pytest with an 85% coverage floor; `pip-audit` of the
+- `ci.yml` (PRs and pushes to `main`): ruff, mypy, actionlint, zizmor; pytest with an 85% coverage floor; `pip-audit` of the
   locked dependencies; Docker build, container smoke test against `/health`, Trivy image scan (fixable HIGH/CRITICAL).
   Third-party actions are pinned to commit SHAs.
 - `eval.yml`: runs the evaluation, manually only (Actions tab → Eval → Run workflow); needs the `GEMINI_API_KEY`

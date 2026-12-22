@@ -14,14 +14,26 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
 6. `index_bundle` (download / restore / pack), JSON keyword index, licence notices, release files in `dist/`.
 7. `<you>`, stale facts and AWS claims fixed; `/ready`; index note in the UI.
 
+### Phase 2: CI failure doctor
+`redact.py`, `ghlogs.py`, `known_failures.yaml` (34 entries, each with a fixture log), `diagnose.py`, `POST /diagnose`, the
+"Diagnose failure" UI mode. Checked live with Gemini and Groq on synthetic logs.
+
+### Phase 3: workflow security
+- zizmor 1.33.1 beside actionlint; findings grouped as errors, security and waste; duplicates removed; missing tools shown.
+- WorkflowTrim S3 false positive for `astral-sh/setup-uv` with `enable-cache` fixed; upstream patch in
+  `dist/workflowtrim-setup-uv-cache.patch` (against upstream commit `6bfac19`).
+- LLM patches are labelled "AI suggestion" and checked by all tools. This repo: actions pinned, Dependabot, zizmor in CI.
+
 ## Next
-- Phase 2: `diagnose.py`, `POST /diagnose`, UI mode.
+- Phase 4: CLI, GitHub Action, MCP server. Phase 5: evaluation, metrics, README.
 
 ## Not verified
+- Fetching logs from a run URL with a real `GITHUB_TOKEN` (GitHub answers 403 without one).
 - The new `refresh-docs.yml` has not run on GitHub, and it is unknown whether the `GEMINI_API_KEY` secret exists there.
 - `index_bundle download` against the real release: the release is not published yet (restoring the same file works).
 - The full step logs of the two failed runs need a GitHub login; only their exit code was read.
 
 ## For the maintainer
+- Apply the WorkflowTrim patch upstream: `git apply workflowtrim-setup-uv-cache.patch`.
 - Publish the index: create a release with tag `docs-index-2026-12-15` and upload `dist/docs-index.zip` and
   `dist/docs-index.zip.sha256`. The tag and hash are already pinned in `src/devops_copilot/docs_index.json`.
