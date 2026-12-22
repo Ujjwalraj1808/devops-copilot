@@ -6,6 +6,8 @@
     POST /analyze                   GitHub Actions workflow analysis (actionlint + WorkflowTrim + diff)
     GET  /health, GET /             health check, static frontend
 
+Conversations belong to a random anonymous owner cookie (no accounts): another browser gets 404 for them.
+
 Every /chat, /upload and /analyze request ends with one JSON log line (route, latency, status, chunks retrieved,
 citation_ok, tokens when the API reported them). User messages, file contents and the API key are never logged.
 """
@@ -14,6 +16,8 @@ import base64
 import binascii
 import json
 import logging
+import re
+import secrets
 import subprocess
 import time
 from collections import deque
@@ -35,6 +39,10 @@ ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 MAX_BODY_BYTES = 1024 * 1024  # JSON bodies other than uploads
 MAX_UPLOAD_BODY_BYTES = config.MAX_UPLOAD_BYTES * 4 // 3 + 4096  # base64 overhead
 MAX_FILES_PER_CONVERSATION = 10
+OWNER_COOKIE = "dc_owner"
+OWNER_COOKIE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # secrets.token_urlsafe(32)
+OWNER_COOKIE_MAX_AGE = 365 * 86400
+NO_COOKIE_ROUTES = ("/health",)  # polled by monitors, never by a browser that owns chats
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -99,6 +107,23 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def is_https(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+def owner_store(request: Request) -> store.OwnerStore:
+    """The conversations of the browser that sent this request."""
+    return app.state.store.scoped(store.owner_key(request.state.owner))
+
+
+def writable_store(request: Request, conversation_id: str) -> store.OwnerStore:
+    """The caller's store, or 404 when the conversation id belongs to someone else."""
+    owned = owner_store(request)
+    if not owned.available(conversation_id):
+        raise HTTPException(404, "Conversation not found.")
+    return owned
+
+
 @app.middleware("http")
 async def guard(request: Request, call_next):
     """Body-size limit, per-IP rate limit and security headers."""
@@ -111,7 +136,19 @@ async def guard(request: Request, call_next):
         log_request(path, 429, time.perf_counter(), {})
         detail = f"Rate limit exceeded: at most {config.RATE_LIMIT_PER_MINUTE} requests per minute per IP. Try again shortly."
         return JSONResponse({"detail": detail}, status_code=429)
+    cookie = request.cookies.get(OWNER_COOKIE, "")
+    known = bool(OWNER_COOKIE_RE.match(cookie))
+    request.state.owner = cookie if known else secrets.token_urlsafe(32)
     response = await call_next(request)
+    if not known and path not in NO_COOKIE_ROUTES:
+        response.set_cookie(
+            OWNER_COOKIE,
+            request.state.owner,
+            max_age=OWNER_COOKIE_MAX_AGE,
+            httponly=True,
+            samesite="lax",
+            secure=is_https(request),
+        )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -225,15 +262,16 @@ def health():
 
 
 @app.post("/chat")
-def post_chat(req: ChatRequest):
+def post_chat(req: ChatRequest, request: Request):
     started = time.perf_counter()
+    conversations = writable_store(request, req.session_id)
     stats: dict = {}
     yaml_text = analyze.extract_yaml(req.message) if req.mode == "auto" else None
     if yaml_text is not None:
         stats["route"] = "workflow"
         state = {"route": "workflow", "route_reason": "workflow YAML detected"}
         events = analysis_events(run_analysis(yaml_text, started), req.message, stats)
-        events = assistant.persist_events(app.state.store, req.session_id, req.message, events, state)
+        events = assistant.persist_events(conversations, req.session_id, req.message, events, state)
     else:
         events = assistant.run_turn(
             conversation_id=req.session_id,
@@ -241,16 +279,16 @@ def post_chat(req: ChatRequest):
             mode=req.mode,
             file_ids=req.file_ids,
             retriever=app.state.retriever,
-            store=app.state.store,
+            store=conversations,
             stats=stats,
         )
     return StreamingResponse(sse(events, "/chat", started, stats), media_type="text/event-stream")
 
 
 @app.post("/upload")
-def post_upload(req: UploadRequest):
+def post_upload(req: UploadRequest, request: Request):
     started = time.perf_counter()
-    conversations: store.ConversationStore = app.state.store
+    conversations = writable_store(request, req.session_id)
     if conversations.count_files(req.session_id) >= MAX_FILES_PER_CONVERSATION:
         log_request("/upload", 400, started, {})
         raise HTTPException(400, f"At most {MAX_FILES_PER_CONVERSATION} files per conversation. Start a new chat.")
@@ -276,21 +314,21 @@ def post_upload(req: UploadRequest):
 
 
 @app.get("/conversations")
-def list_conversations():
-    return {"conversations": app.state.store.list_conversations()}
+def list_conversations(request: Request):
+    return {"conversations": owner_store(request).list_conversations()}
 
 
 @app.get("/conversations/{conversation_id}")
-def get_conversation(conversation_id: str = Path(pattern=ID_PATTERN)):
-    found = app.state.store.get_conversation(conversation_id)
+def get_conversation(request: Request, conversation_id: str = Path(pattern=ID_PATTERN)):
+    found = owner_store(request).get_conversation(conversation_id)
     if found is None:
         raise HTTPException(404, "Conversation not found.")
     return found
 
 
 @app.delete("/conversations/{conversation_id}")
-def delete_conversation(conversation_id: str = Path(pattern=ID_PATTERN)):
-    if not app.state.store.delete(conversation_id):
+def delete_conversation(request: Request, conversation_id: str = Path(pattern=ID_PATTERN)):
+    if not owner_store(request).delete(conversation_id):
         raise HTTPException(404, "Conversation not found.")
     return {"deleted": conversation_id}
 

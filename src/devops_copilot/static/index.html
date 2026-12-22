@@ -164,7 +164,7 @@
   </div>
   <button type="button" class="new" id="new">＋ New chat</button>
   <nav id="list" aria-label="Saved conversations"></nav>
-  <div class="side-foot">Chats are saved on this server and deleted after 30 days.</div>
+  <div class="side-foot">Chats are saved on this server for this browser only (cookie) and deleted after 30 days.</div>
 </aside>
 
 <div class="main">
@@ -675,6 +675,7 @@ yamlBox.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey |
   await refreshList();
   const saved = $("list").querySelector(`.conv[data-id="${CSS.escape(conversationId)}"]`);
   if (saved) openConversation(conversationId);
+  else { conversationId = newId(); localStorage.setItem("dc_conversation", conversationId); }  // not ours (any more): its id would answer 404
 })();
 </script>
 </body>

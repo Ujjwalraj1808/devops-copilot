@@ -43,7 +43,7 @@ def _llm_events(system: str, history: list[dict], prompt: str, stats: dict) -> I
 
 
 def persist_events(
-    store: store_module.ConversationStore, conversation_id: str, message: str, events: Iterator[dict], state: dict
+    store: store_module.OwnerStore, conversation_id: str, message: str, events: Iterator[dict], state: dict
 ) -> Iterator[dict]:
     """Pass events through; on `done`, stamp route info on it and save the exchange."""
     parts: list[str] = []
@@ -68,7 +68,7 @@ def run_turn(
     mode: str,
     file_ids: list[str],
     retriever: retrieval.Retriever,
-    store: store_module.ConversationStore,
+    store: store_module.OwnerStore,
     stats: dict,
 ) -> Iterator[dict]:
     history = store.history(conversation_id)

@@ -58,7 +58,7 @@ class FakeGemini:
 
 @pytest.fixture
 def db(tmp_path):
-    return store.ConversationStore(tmp_path / "a.db")
+    return store.ConversationStore(tmp_path / "a.db").scoped("me")
 
 
 def turn(db, message, *, chunks=(), mode="auto", file_ids=(), cid="c1"):
