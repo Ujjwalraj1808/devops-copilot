@@ -20,8 +20,8 @@ def embed_chunks(chunks):
 def retriever(tmp_path):
     docs = tmp_path / "docs_source"
     write_sample(docs)
-    ingest.ingest(docs, tmp_path / "chroma", tmp_path / "bm25.pkl", embed_chunks)
-    return retrieval.Retriever(tmp_path / "chroma", tmp_path / "bm25.pkl")
+    ingest.ingest(docs, tmp_path / "chroma", tmp_path / "bm25.json", embed_chunks)
+    return retrieval.Retriever(tmp_path / "chroma", tmp_path / "bm25.json")
 
 
 def test_rrf_merge_hand_made_example():
@@ -66,7 +66,7 @@ def test_vector_top_handles_small_index(retriever):
 
 
 def test_missing_index_starts_empty_and_finds_nothing(tmp_path):
-    empty = retrieval.Retriever(tmp_path / "chroma", tmp_path / "missing-bm25.pkl")
+    empty = retrieval.Retriever(tmp_path / "chroma", tmp_path / "missing-bm25.json")
     assert not empty.ready
     assert empty.bm25_top("timeout", 3) == []
     assert empty.search("timeout", keyword_embed) == []

@@ -59,7 +59,7 @@ RATE_LIMIT_PER_MINUTE = 20  # per client IP, on /chat, /analyze and /upload
 TRUSTED_PROXIES = netguard.parse_networks(os.environ.get("TRUSTED_PROXIES") or "")
 DATA_DIR = Path(os.environ.get("DATA_DIR") or "data")
 CHROMA_DIR = DATA_DIR / "chroma"
-BM25_PATH = DATA_DIR / "bm25.pkl"
+BM25_PATH = DATA_DIR / "bm25.json"
 COLLECTION = "docs"
 
 # Below this best cosine similarity a query counts as "not found". Tuned on the eval questions against the real

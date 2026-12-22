@@ -9,6 +9,10 @@ docs_source/github_actions/
 docs_source/_github_data/
 docs_source/docker/
 docs_source/_docker_includes/
+docs_source/_sources.json
+
+# Release files written by `python -m devops_copilot.index_bundle pack`
+dist/
 
 # Local scratch, secrets and binary docs (added during the modernize pass)
 tmp/

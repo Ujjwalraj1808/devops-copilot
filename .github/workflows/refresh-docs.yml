@@ -7,6 +7,11 @@ on:
 
 permissions:
   contents: read
+  actions: read # download the index of an earlier run
+
+concurrency:
+  group: refresh-docs # two runs would spend the same daily embedding quota twice
+  cancel-in-progress: false
 
 jobs:
   refresh:
@@ -23,9 +28,44 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --no-dev
       - run: ./fetch_docs.sh
-      - run: uv run python -m devops_copilot.ingest
+      # A full build needs ~2,200 embeddings and the free tier allows 1,000 a day, so start from the newest index we have
+      # and embed only what changed: an earlier run of this workflow, else the published release.
+      - name: Restore the previous index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only scheduled and manual runs: a pull request from a fork cannot produce those.
+          for id in $(gh run list --workflow refresh-docs.yml --branch main --status completed --limit 20 \
+              --json databaseId,event --jq '.[] | select(.event == "schedule" or .event == "workflow_dispatch") | .databaseId'); do
+            if gh run download "$id" --name docs-index --dir restored 2>/dev/null; then
+              echo "Using the index of run $id"
+              break
+            fi
+          done
+          if [ -f restored/docs-index.zip ]; then
+            uv run --no-dev python -m devops_copilot.index_bundle restore restored/docs-index.zip \
+              --sha256 "$(cut -d' ' -f1 restored/docs-index.zip.sha256)"
+          elif ! uv run --no-dev python -m devops_copilot.index_bundle download; then
+            echo "::warning::No earlier index found. Building from scratch needs about three daily runs."
+          fi
+      # Fails when any chunk is missing. The partial index is still saved below, so the next run continues from there.
+      - name: Embed new and changed chunks
+        id: ingest
+        shell: bash # with pipefail, so `| tee` cannot hide a failed ingest
+        run: uv run --no-dev python -m devops_copilot.ingest | tee ingest.log
+      - name: Explain an incomplete index
+        if: failure() && steps.ingest.outcome == 'failure'
+        run: |
+          message=$(grep '^ERROR' ingest.log | head -n 1 || true)
+          echo "::error::${message:-ingest failed, see the step log}. Run this workflow again after the quota resets."
+      - name: Pack the index
+        id: pack
+        shell: bash
+        if: "!cancelled() && steps.ingest.outcome != 'skipped'"
+        run: uv run --no-dev python -m devops_copilot.index_bundle pack | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
+        if: "!cancelled() && steps.pack.outcome == 'success'"
         with:
-          name: index
-          path: data/
-          retention-days: 7
+          name: docs-index
+          path: dist/
+          retention-days: 30
