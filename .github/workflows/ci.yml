@@ -43,6 +43,7 @@ jobs:
       - run: uv sync --locked
       # Gemini calls are mocked; no API key is needed. The coverage floor is set in pyproject.toml.
       - run: uv run pytest --cov --cov-report=term --cov-report=xml
+      - run: uv run python eval/run_failures.py --check # rules only: no key, no network
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage

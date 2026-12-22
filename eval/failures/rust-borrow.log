@@ -1,0 +1,33 @@
+2026-12-20T08:00:00.0000000Z Current runner version: '2.335.0'
+2026-12-20T08:00:00.410000.0000001Z ##[group]Runner Image
+2026-12-20T08:00:00.820000.0000002Z Image: ubuntu-24.04
+2026-12-20T08:00:01.230000.0000003Z ##[endgroup]
+2026-12-20T08:00:01.640000.0000004Z ##[group]GITHUB_TOKEN Permissions
+2026-12-20T08:00:02.050000.0000005Z Contents: read
+2026-12-20T08:00:02.460000.0000006Z ##[endgroup]
+2026-12-20T08:00:02.870000.0000007Z Complete job name: ci
+2026-12-20T08:00:03.280000.0000008Z ##[group]Run actions/checkout@v7
+2026-12-20T08:00:03.690000.0000009Z with:
+2026-12-20T08:00:04.100000.0000010Z   persist-credentials: false
+2026-12-20T08:00:04.510000.0000011Z ##[endgroup]
+2026-12-20T08:00:04.920000.0000012Z Syncing repository: acme/app
+2026-12-20T08:00:05.330000.0000013Z ##[group]Run cargo build --release
+2026-12-20T08:00:05.740000.0000014Z cargo build --release
+2026-12-20T08:00:06.150000.0000015Z shell: /usr/bin/bash -e {0}
+2026-12-20T08:00:06.560000.0000016Z ##[endgroup]
+2026-12-20T08:00:06.970000.0000017Z    Compiling ledger v0.3.1 (/home/runner/work/ledger/ledger)
+2026-12-20T08:00:07.380000.0000018Z error[E0382]: borrow of moved value: `entries`
+2026-12-20T08:00:07.790000.0000019Z   --> src/report.rs:48:20
+2026-12-20T08:00:08.200000.0000020Z    |
+2026-12-20T08:00:08.610000.0000021Z 41 |     let entries = load()?;
+2026-12-20T08:00:09.020000.0000022Z    |         ------- move occurs because `entries` has type `Vec<Entry>`, which does not implement the `Copy` trait
+2026-12-20T08:00:09.430000.0000023Z 45 |     archive(entries);
+2026-12-20T08:00:09.840000.0000024Z    |             ------- value moved here
+2026-12-20T08:00:10.250000.0000025Z 48 |     println!("{}", entries.len());
+2026-12-20T08:00:10.660000.0000026Z    |                    ^^^^^^^ value borrowed here after move
+2026-12-20T08:00:11.070000.0000027Z 
+2026-12-20T08:00:11.480000.0000028Z For more information about this error, try `rustc --explain E0382`.
+2026-12-20T08:00:11.890000.0000029Z error: could not compile `ledger` (bin "ledger") due to 1 previous error
+2026-12-20T08:00:12.300000.0000030Z ##[error]Process completed with exit code 101.
+2026-12-20T08:00:12.710000.0000031Z Post job cleanup.
+2026-12-20T08:00:13.120000.0000032Z Cleaning up orphan processes

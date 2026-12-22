@@ -21,3 +21,6 @@ tmp/
 .coverage
 htmlcov/
 coverage.xml
+
+# Query embeddings kept between eval runs
+eval/.cache/

@@ -385,7 +385,7 @@ function routeBadge(route, reason) {
 function renderSources(sources, citationOk, text, grounded) {
   let html = "";
   if (!citationOk) {
-    html += `<span class="badge">⚠ ${grounded === false ? "No web sources were found for this answer" : "Citations could not be verified"} - check it yourself</span>`;
+    html += `<span class="badge">⚠ ${grounded === false ? "No web sources were found for this answer" : "Citations are missing or point to no source"} - check it yourself</span>`;
   }
   const cited = citedNumbers(text);
   const shown = cited.size ? sources.filter(s => cited.has(s.n)) : sources;
