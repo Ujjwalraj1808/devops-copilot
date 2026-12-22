@@ -4,7 +4,8 @@
     POST /upload                    attach a PDF, DOCX, text or code file to a conversation
     GET  /conversations[/{id}]      saved conversations;  DELETE /conversations/{id}
     POST /analyze                   GitHub Actions workflow analysis (actionlint + WorkflowTrim + diff)
-    GET  /health, GET /             health check, static frontend
+    GET  /health, GET /ready        process is up; database and docs index status
+    GET  /                          static frontend
 
 Conversations belong to a random anonymous owner cookie (no accounts): another browser gets 404 for them.
 
@@ -18,6 +19,7 @@ import json
 import logging
 import re
 import secrets
+import sqlite3
 import subprocess
 import time
 from collections import deque
@@ -42,7 +44,7 @@ MAX_FILES_PER_CONVERSATION = 10
 OWNER_COOKIE = "dc_owner"
 OWNER_COOKIE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # secrets.token_urlsafe(32)
 OWNER_COOKIE_MAX_AGE = 365 * 86400
-NO_COOKIE_ROUTES = ("/health",)  # polled by monitors, never by a browser that owns chats
+NO_COOKIE_ROUTES = ("/health", "/ready")  # polled by monitors, never by a browser that owns chats
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -284,6 +286,18 @@ def index():
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready():
+    """503 only when the app cannot serve chats at all. Without a docs index it still works, so that is "degraded"."""
+    index_status = app.state.retriever.status()
+    try:
+        app.state.store.ping()
+    except sqlite3.Error:
+        return JSONResponse({"status": "unavailable", "database": "error", "docs_index": index_status}, status_code=503)
+    status = "ready" if index_status["state"] == "ready" else "degraded"
+    return {"status": status, "database": "ok", "docs_index": index_status}
 
 
 @app.post("/chat")

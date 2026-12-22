@@ -153,6 +153,8 @@
     .msg.user .bubble { max-width: 92%; }
     .conv .del { opacity: 1; }
   }
+  .index-note { padding: 8px 16px; font-size: 13px; background: var(--warn); color: var(--warn-ink); border-bottom: 1px solid var(--warn-line); }
+  .index-note code { font-size: 12px; }
   @media (prefers-reduced-motion: reduce) { aside { transition: none; } }
 </style>
 </head>
@@ -181,6 +183,8 @@
       <option value="workflow">Analyze workflow</option>
     </select>
   </div>
+
+  <div class="index-note" id="indexNote" role="status" hidden></div>
 
   <main id="scroller"><div id="chat" aria-live="polite" aria-label="Conversation"></div></main>
 
@@ -214,7 +218,7 @@ const sendBtn = $("send"), scroller = $("scroller"), modeSel = $("mode"), picker
 
 const ROUTES = {
   docs: ["DevOps docs", "📚"], web: ["Web search", "🌐"], code: ["Code", "⌨"], files: ["Files", "📎"],
-  general: ["General", "💬"], workflow: ["Workflow", "⚙"],
+  general: ["General", "💬"], diagnose: ["Diagnosis", "🩺"], workflow: ["Workflow", "⚙"],
 };
 const CARDS = [
   ["DevOps docs", "How do I cache dependencies in GitHub Actions?"],
@@ -669,9 +673,21 @@ form.addEventListener("submit", e => {
 messageBox.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
 yamlBox.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
 
+// ---------- Docs index status ----------
+async function showIndexStatus() {
+  const note = $("indexNote");
+  try {
+    const index = (await (await fetch("/ready")).json()).docs_index;
+    const command = "<code>python -m devops_copilot.index_bundle download</code>";
+    if (index.state === "missing") note.innerHTML = `Docs index not built: DevOps answers come from web search or general knowledge, without documentation citations. Run ${command} and restart.`;
+    else if (index.state === "partial") note.innerHTML = `Docs index incomplete: ${Number(index.chunks)} of ${Number(index.expected)} chunks. Some documentation answers may be missing.`;
+    note.hidden = index.state === "ready";
+  } catch { note.hidden = true; }
+}
+
 // ---------- Start ----------
 (async function init() {
-  showWelcome(); autoGrow();
+  showWelcome(); autoGrow(); showIndexStatus();
   await refreshList();
   const saved = $("list").querySelector(`.conv[data-id="${CSS.escape(conversationId)}"]`);
   if (saved) openConversation(conversationId);

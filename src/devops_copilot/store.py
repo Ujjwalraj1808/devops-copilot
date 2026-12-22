@@ -93,6 +93,10 @@ class ConversationStore:
         with self._lock, closing(self._connect()) as db, db:
             return db.execute(sql, params).fetchall()
 
+    def ping(self) -> None:
+        """Raises sqlite3.Error when the database cannot be read."""
+        self._run("SELECT 1 FROM conversations LIMIT 1")
+
     def purge_older_than(self, days: int, now: float) -> int:
         with self._lock, closing(self._connect()) as db, db:
             return db.execute("DELETE FROM conversations WHERE updated < ?", (now - days * 86400,)).rowcount
