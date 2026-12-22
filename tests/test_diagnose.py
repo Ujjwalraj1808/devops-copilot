@@ -196,7 +196,9 @@ def test_the_log_cannot_close_its_own_tag(monkeypatch):
 def test_a_good_patch_is_verified(monkeypatch):
     FakeLLM(monkeypatch, answer(patched_workflow=WORKFLOW.replace("run: ./", "run: bash ./")))
     patch = run(workflow=WORKFLOW)[0]["patch"]
-    assert patch["verified"] and patch["checks"] == {"yaml": True, "actionlint": True, "new_issues": []}
+    assert patch["verified"] and patch["checks"] == {
+        "yaml": True, "actionlint": True, "zizmor": True, "workflowtrim": True, "new_issues": []}  # fmt: skip
+    assert patch["label"] == "AI suggestion"
     assert "+      - run: bash ./scripts/build.sh" in patch["diff"] and patch["warnings"] == []
 
 
@@ -210,6 +212,12 @@ def test_bad_patches_fail_the_checks():
     assert not broken["verified"] and broken["checks"]["yaml"] is False
     lint = diagnose.check_patch(WORKFLOW, WORKFLOW.replace("ubuntu-latest", "ubuntu-lates"))
     assert not lint["verified"] and lint["checks"]["new_issues"]
+
+
+def test_a_patch_that_opens_a_security_hole_is_not_verified():
+    patched = WORKFLOW.replace("run: ./scripts/build.sh", 'run: echo "${{ github.event.head_commit.message }}"')
+    result = diagnose.check_patch(WORKFLOW, patched)
+    assert result["checks"]["zizmor"] is False and not result["verified"]
 
 
 def test_old_issues_do_not_count_against_the_patch():

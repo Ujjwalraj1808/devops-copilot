@@ -59,7 +59,7 @@ def render_card(diagnosis: dict) -> str:
 
 def test_diagnosis_card_escapes_the_log_and_shows_the_checks() -> None:
     evil = "<img src=x onerror=alert(1)>"
-    checks = {"yaml": True, "actionlint": None, "new_issues": []}
+    checks = {"yaml": True, "actionlint": None, "zizmor": True, "workflowtrim": False, "new_issues": []}
     html = render_card(
         {
             "title": evil, "root_cause": evil, "confidence": "high", "method": "llm", "status": "diagnosed",

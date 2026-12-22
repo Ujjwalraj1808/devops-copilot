@@ -5,7 +5,7 @@
     (c) match known failures      known_failures.yaml
     (d) retrieve documentation    hybrid search, or keyword search when no embedding is available
     (e) ask the LLM               root cause, confidence, evidence, fix, optional patched workflow
-    (f) check its answer          evidence lines and citations must exist; a patch must parse and pass actionlint
+    (f) check its answer          evidence lines and citations must exist; a patch must parse and pass the linters
 
 The log is untrusted text: it can contain instructions for the model. The model has no tools, its answer is only shown,
 and code verifies every line it quotes. Steps (a) to (c) work without any LLM.
@@ -14,7 +14,6 @@ and code verifies every line it quotes. Steps (a) to (c) work without any LLM.
 import json
 import logging
 import re
-import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -284,12 +283,13 @@ GRANT_RE = re.compile(r"^\s*([\w-]+):\s*(write(?:-all)?)\s*(?:#.*)?$|^\s*(permis
 
 def check_patch(original: str, patched: str) -> dict:
     """Run the linters on a proposed workflow and list everything new in it that deserves a second look."""
-    checks: dict[str, Any] = {"yaml": False, "actionlint": None, "new_issues": []}
+    checks: dict[str, Any] = {"yaml": False, "actionlint": None, "zizmor": None, "workflowtrim": None, "new_issues": []}
     warnings: list[str] = []
     patched = patched.replace("\r\n", "\n").strip("\n") + "\n"
     result = {
+        "label": "AI suggestion",
         "content": patched,
-        "diff": analyze.unified_diff(original, patched),
+        "diff": analyze.unified_diff(original, patched, "AI suggestion"),
         "checks": checks,
         "warnings": warnings,
         "verified": False,
@@ -300,12 +300,11 @@ def check_patch(original: str, patched: str) -> dict:
         checks["new_issues"].append({"tool": "yaml", "line": 1, "message": str(e)[:300]})
         return result
     checks["yaml"] = True
-    try:
-        known = {i["message"] for i in analyze.run_actionlint(original)}
-        checks["new_issues"] = [i for i in analyze.run_actionlint(patched) if i["message"] not in known]
-        checks["actionlint"] = not checks["new_issues"]
-    except (OSError, RuntimeError, subprocess.TimeoutExpired):
-        log.warning("actionlint is not available; the patch was not linted")
+    linted = analyze.lint(patched)
+    checks["new_issues"] = analyze.new_findings(analyze.lint(original), linted)
+    bad = {issue["tool"] for issue in checks["new_issues"]}
+    for tool in ("actionlint", "zizmor", "workflowtrim"):
+        checks[tool] = tool not in bad if linted["tools"][tool] == "ok" else None
     try:
         before_steps, after_steps = _job_steps(analyze.parse_yaml(original)), _job_steps(after)
         for name, count in before_steps.items():
@@ -320,7 +319,7 @@ def check_patch(original: str, patched: str) -> dict:
         next(filter(None, g)) for g in GRANT_RE.findall(original)
     }
     warnings += [f"grants write access: {g}" for g in sorted(grants)]
-    result["verified"] = bool(checks["yaml"] and checks["actionlint"])
+    result["verified"] = bool(checks["yaml"] and checks["actionlint"] and checks["zizmor"])
     return result
 
 
@@ -508,7 +507,11 @@ def to_markdown(result: dict) -> str:
     patch = result["patch"]
     if patch:
         fence = _fence(patch["diff"])
-        state = "passes YAML parsing and actionlint" if patch["verified"] else "**not verified**"
+        state = (
+            "passes YAML parsing, actionlint and zizmor without new findings"
+            if patch["verified"]
+            else "**not verified**"
+        )
         out += [
             f"**Suggested workflow change** (AI suggestion, {state})",
             f"{fence}diff",

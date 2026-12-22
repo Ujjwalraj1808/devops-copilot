@@ -4,7 +4,7 @@
     POST /upload                    attach a PDF, DOCX, text or code file to a conversation
     GET  /conversations[/{id}]      saved conversations;  DELETE /conversations/{id}
     POST /diagnose                  SSE stream: root cause of a failed CI log, file or Actions run
-    POST /analyze                   GitHub Actions workflow analysis (actionlint + WorkflowTrim + diff)
+    POST /analyze                   GitHub Actions workflow analysis (actionlint + zizmor + WorkflowTrim + diff)
     GET  /health, GET /ready        process is up; database and docs index status
     GET  /                          static frontend
 
@@ -21,7 +21,6 @@ import logging
 import re
 import secrets
 import sqlite3
-import subprocess
 import time
 from collections import deque
 from collections.abc import Iterator
@@ -297,11 +296,6 @@ def run_analysis(yaml_text: str, started: float) -> dict:
     except NotImplementedError as e:
         log_request("/analyze", 501, started, {})
         raise HTTPException(status_code=501, detail=str(e)) from e
-    except (FileNotFoundError, RuntimeError, subprocess.TimeoutExpired) as e:
-        log_request("/analyze", 503, started, {"error": type(e).__name__})
-        raise HTTPException(
-            status_code=503, detail="Workflow analysis is unavailable: actionlint is missing or failed to run."
-        ) from e
 
 
 def analysis_events(result: dict, message: str, stats: dict) -> Iterator[dict]:

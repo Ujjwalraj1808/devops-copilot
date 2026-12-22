@@ -17,6 +17,10 @@ jobs:
 """
 NO_TIMEOUT = CLEAN.replace("    timeout-minutes: 10\n", "")
 BAD_EXPRESSION = CLEAN.replace("echo hi", "echo ${{ github.event_name = 'push' }}")
+HARDENED = CLEAN.replace("on: push\n", "on: push\npermissions: {}\n").replace(
+    "actions/checkout@v4\n",
+    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n",
+)
 INVALID = "on: push\njobs:\n  test:\n    runs-on: [ubuntu-latest\n"
 
 
@@ -71,10 +75,12 @@ def test_run_actionlint_real_binary():
 
 def test_analyze_clean_workflow(monkeypatch):
     FakeWorkflowTrim(monkeypatch)
-    result = analyze.analyze(CLEAN)
+    result = analyze.analyze(HARDENED)
     assert result == {
         "issues": [],
+        "security": [],
         "smells": [],
+        "tools": {"zizmor": "ok", "actionlint": "ok", "workflowtrim": "ok"},
         "repaired_yaml": None,
         "diff": "",
         "repair_note": "no safe automatic fix",
@@ -207,3 +213,69 @@ def test_extract_yaml_finds_the_workflow_among_several_fences():
 
 def test_extract_yaml_ignores_messages_without_a_workflow():
     assert analyze.extract_yaml("```yaml\nservices:\n  a: 1\n```\n```\non: x\n```") is None
+
+
+INJECTION = """on: issues
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "${{ github.event.issue.title }}"
+"""
+
+
+def test_security_findings_are_grouped_and_not_repeated():
+    result = analyze.analyze(INJECTION)
+    assert [(f["rule"], f["severity"], f["line"]) for f in result["security"]] == [("template-injection", "high", 8)]
+    assert result["security"][0]["url"].startswith("https://docs.zizmor.sh/")
+    assert any("potentially untrusted" in i["message"] for i in analyze.run_actionlint(INJECTION))
+    assert result["issues"] == []  # actionlint's version of the same finding is dropped
+
+
+def test_linters_get_no_tokens(monkeypatch):
+    seen = {}
+    monkeypatch.setenv("GITHUB_TOKEN", "x")
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+
+    def fake_run(args, **kwargs):
+        seen.update(kwargs["env"])
+        return analyze.subprocess.CompletedProcess(args, 0, "[]", "")
+
+    monkeypatch.setattr(analyze.subprocess, "run", fake_run)
+    analyze.run_zizmor(CLEAN)
+    assert seen and not {"GITHUB_TOKEN", "GEMINI_API_KEY"} & set(seen)
+
+
+def test_missing_tools_are_reported_and_the_rest_still_runs(client, monkeypatch):
+    FakeGemini(monkeypatch)
+
+    def missing(text):
+        raise FileNotFoundError("not installed")
+
+    monkeypatch.setattr(analyze, "run_zizmor", missing)
+    monkeypatch.setattr(analyze, "run_actionlint", missing)
+    body = client.post("/analyze", json={"yaml_text": NO_TIMEOUT}).json()
+    assert body["tools"] == {"zizmor": "not available", "actionlint": "not available", "workflowtrim": "ok"}
+    assert any(f["smell_id"] == "S1" for f in body["smells"])
+    FakeWorkflowTrim(monkeypatch, repair_ok=False)
+    text = client.post("/analyze", json={"yaml_text": HARDENED}).json()["explanation"]
+    assert text == "No findings, but these checks did not run: zizmor, actionlint."
+
+
+@pytest.mark.parametrize(
+    ("cache", "found"), [("true", False), ("auto", False), ('"true"', False), ("false", True), (None, True)]
+)
+def test_setup_uv_cache_is_not_reported_as_missing(cache, found):
+    with_ = f"        with:\n          enable-cache: {cache}\n" if cache else ""
+    text = f"""on: push
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: astral-sh/setup-uv@v10
+{with_}      - run: uv pip install -r requirements.txt
+"""
+    assert any(f["smell_id"] == "S3" for f in workflowtrim_adapter.detect(text)) is found

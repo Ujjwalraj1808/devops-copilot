@@ -262,7 +262,7 @@ const CARDS = [
   ["Web search", "What is the latest stable version of Python?"],
   ["Code & debugging", "Why does `TypeError: 'NoneType' object is not subscriptable` happen in Python?"],
   ["CI failure", "Switch to “Diagnose failure” and paste a failed log to get the root cause, the exact lines and a fix."],
-  ["Workflow", "Switch to “Analyze workflow” and paste a workflow to check it with actionlint and WorkflowTrim."],
+  ["Workflow", "Switch to “Analyze workflow” and paste a workflow to check it for errors, security problems and wasted minutes."],
 ];
 const EXAMPLE_WORKFLOW = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo hi\n";
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -399,14 +399,20 @@ function renderSources(sources, citationOk, text, grounded) {
 }
 
 function renderAnalysis(a) {
-  const issues = a.issues || [], smells = a.smells || [], findings = [...issues, ...smells];
+  const issues = a.issues || [], security = a.security || [], smells = a.smells || [], findings = [...issues, ...security, ...smells];
+  const missing = Object.entries(a.tools || {}).filter(([, state]) => state !== "ok").map(([name]) => name);
+  const pill = (n, what) => `<span class="pill ${n ? "bad" : "good"}">${n} ${what}</span>`;
   let html = `<div class="summary">` + (findings.length
-    ? `<span class="pill ${issues.length ? "bad" : "good"}">${issues.length} actionlint issue${issues.length === 1 ? "" : "s"}</span><span class="pill ${smells.length ? "bad" : "good"}">${smells.length} WorkflowTrim smell${smells.length === 1 ? "" : "s"}</span>`
+    ? `${pill(issues.length, issues.length === 1 ? "error" : "errors")}${pill(security.length, "security")}${pill(smells.length, "waste")}`
     : `<span class="pill good">No findings</span>`) + `</div>`;
-  if (findings.length) {
-    html += `<ul class="findings">` + findings.map(f =>
-      `<li><span class="tag">${escapeHtml(f.tool)}</span>${f.smell_id ? `<span class="tag">${escapeHtml(f.smell_id)}</span>` : ""}line ${escapeHtml(f.line)}: ${escapeHtml(f.message)}</li>`).join("") + `</ul>`;
+  for (const [name, group] of [["Errors", issues], ["Security", security], ["Waste", smells]]) {
+    if (!group.length) continue;
+    html += `<h5>${name}</h5><ul class="findings">` + group.map(f => {
+      const rule = f.rule || f.smell_id;
+      return `<li><span class="tag">${escapeHtml(f.tool)}</span>${f.severity ? `<span class="tag">${escapeHtml(f.severity)}</span>` : ""}${rule ? `<span class="tag">${escapeHtml(rule)}</span>` : ""}line ${escapeHtml(f.line)}: ${escapeHtml(f.message)}${f.url ? ` <a href="${safeUrl(f.url)}" target="_blank" rel="noopener noreferrer">details</a>` : ""}</li>`;
+    }).join("") + `</ul>`;
   }
+  if (missing.length) html += `<p class="note">⚠ Not checked, because the tool is not available on this server: ${escapeHtml(missing.join(", "))}.</p>`;
   if (a.diff) {
     html += `<div class="diff" role="region" aria-label="Proposed changes">` + a.diff.replace(/\n$/, "").split("\n").map(line => {
       const cls = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "";
@@ -441,7 +447,7 @@ function renderDiagnosis(d) {
   if (d.fix) html += `<h6>${d.status === "diagnosed" ? "Fix" : "Next step"}</h6><div>${render(d.fix, d.sources || [])}</div>`;
   if (d.patch) {
     const c = d.patch.checks;
-    html += `<h6>Suggested workflow change (AI suggestion)</h6><div class="checks">${mark(c.yaml, "YAML parses", "YAML does not parse")}${mark(c.actionlint, "actionlint: no new issues", "actionlint found new issues", "actionlint did not run")}</div>${diffHtml(d.patch.diff)}`;
+    html += `<h6>Suggested workflow change (AI suggestion)</h6><div class="checks">${mark(c.yaml, "YAML parses", "YAML does not parse")}${["actionlint", "zizmor", "workflowtrim"].map(t => mark(c[t], `${t}: nothing new`, `${t}: new findings`, `${t} did not run`)).join("")}</div>${diffHtml(d.patch.diff)}`;
     const notes = [...c.new_issues.map(i => `${i.tool} line ${i.line}: ${i.message}`), ...d.patch.warnings.map(w => `Check this: it ${w}`)];
     if (notes.length) html += `<ul class="findings">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ul>`;
     html += `<details><summary>Complete changed workflow</summary>${codeBlock(d.patch.content.replace(/\n$/, ""), "yaml")}</details>`;
@@ -717,7 +723,7 @@ function showHint(text) {
   const hint = $("hint");
   hint.classList.toggle("queued", Boolean(text));
   hint.textContent = text || (mode() === "diagnose" ? "Ctrl+Enter to diagnose · log, .log file or Actions run URL · remove private data you do not want on this server"
-    : mode() === "workflow" ? "Ctrl+Enter to analyze · checks run with actionlint and WorkflowTrim"
+    : mode() === "workflow" ? "Ctrl+Enter to analyze · checks run with actionlint, zizmor and WorkflowTrim"
     : "Enter to send · Shift+Enter for a new line · answers can be wrong - check the sources");
 }
 modeSel.addEventListener("change", applyMode);
@@ -755,7 +761,7 @@ form.addEventListener("submit", e => {
   // Attachments stay attached to the conversation (follow-up questions keep their context) until removed with ✕.
   attached = attached.filter(f => f.status === "ready");
   renderAttached();
-  const label = workflow ? "Running actionlint and WorkflowTrim…" : ready.length ? "Reading your files…" : mode() === "web" ? "Searching the web…" : "Thinking…";
+  const label = workflow ? "Running actionlint, zizmor and WorkflowTrim…" : ready.length ? "Reading your files…" : mode() === "web" ? "Searching the web…" : "Thinking…";
   run({session_id: conversationId, message, mode: workflow ? "auto" : mode(), file_ids: ready.map(f => f.id)}, label);
 });
 
