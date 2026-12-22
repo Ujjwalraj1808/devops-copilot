@@ -66,6 +66,16 @@ class Retriever:
         order = sorted(range(len(scores)), key=lambda i: (-scores[i], self.ids[i]))
         return [self.ids[i] for i in order[:n] if scores[i] > 0]
 
+    def keyword_search(self, query: str, n: int) -> list[dict]:
+        """BM25 only, for when no embedding is available. There is no "not found" threshold, so use it with precise
+        queries."""
+        ids = self.bm25_top(query, n)
+        if not ids:
+            return []
+        got = self.collection.get(ids=ids, include=["documents", "metadatas"])
+        by_id = {cid: (doc, meta) for cid, doc, meta in zip(got["ids"], got["documents"], got["metadatas"])}
+        return [{"id": cid, "score": 0.0, "text": by_id[cid][0], **by_id[cid][1]} for cid in ids if cid in by_id]
+
     def vector_top(self, embedding: list[float], n: int) -> tuple[list[str], float]:
         """Top-n chunk ids by cosine similarity, plus the best similarity (1 - cosine distance)."""
         n = min(n, self.collection.count())

@@ -1,0 +1,587 @@
+"""CI failure doctor: from a failed log to the failing step, the root cause with exact lines, and a checked fix.
+
+    (a) redact secrets            before anything is stored, logged or sent
+    (b) find the failing step     and the first real error, in code, with line numbers
+    (c) match known failures      known_failures.yaml
+    (d) retrieve documentation    hybrid search, or keyword search when no embedding is available
+    (e) ask the LLM               root cause, confidence, evidence, fix, optional patched workflow
+    (f) check its answer          evidence lines and citations must exist; a patch must parse and pass actionlint
+
+The log is untrusted text: it can contain instructions for the model. The model has no tools, its answer is only shown,
+and code verifies every line it quotes. Steps (a) to (c) work without any LLM.
+"""
+
+import json
+import logging
+import re
+import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any
+
+from devops_copilot import analyze, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
+
+log = logging.getLogger("devops_copilot")
+
+NOT_ENOUGH = "There is not enough evidence in this log to name the cause."
+NO_LLM_NOTICE = "No AI provider was available, so this diagnosis comes from the built-in rules only."
+BAD_LLM_NOTICE = (
+    "The AI answer could not be verified against the log, so this diagnosis comes from the built-in rules only."
+)
+PASTE_TITLE = "Diagnose this failure:"
+
+ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+CLI_LINE_RE = re.compile(
+    r"^([^\t\n]{1,200})\t([^\t\n]{1,200})\t\ufeff?(\d{4}-\d\d-\d\dT[\d:.]+Z) ?(.*)$"
+)  # gh run view --log
+TIME_RE = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)[\d.]*Z ?")
+GROUP_RE = re.compile(r"^##\[group\](.*)$")
+STEP_ERROR_RE = re.compile(r"^(?:##\[error\]|::error[^:]*::|Error: Process completed with exit code)")
+EXIT_CODE_RE = re.compile(r"\bexit(?:ed)?(?: with)?(?: exit)? (?:code|status):? (\d{1,3})\b", re.IGNORECASE)
+RESULT_ONLY_RE = re.compile(
+    r"^(?:##\[error\]|Error: )?(?:Process completed with exit code \d+|The operation was canceled)\.?$"
+)
+WARNING_RE = re.compile(
+    r"^\W*(?:npm )?(?:warn|warning|notice|debug|info|deprecated)\b|##\[(?:warning|notice|debug)\]", re.IGNORECASE
+)
+
+# Headings such as "==== ERRORS ====" and pip's note about skipped versions contain the word error but state none.
+HEADING_RE = re.compile(r"^\s*(?:[=_*#-]{4,}.*[=_*#-]{4,}\s*$|ERROR: Ignored the following)")
+
+EXCERPT_BEFORE, EXCERPT_AFTER = 25, 15
+MAX_EXCERPT_LINES = 160
+MAX_EXCERPT_CHARS = 12_000  # about 3,000 tokens, which fits the free tiers
+MAX_EXCERPT_LINE = 400
+MAX_EVIDENCE = 6
+MAX_WORKFLOW_CHARS = 40_000
+
+
+@dataclass
+class Line:
+    n: int  # line number in the original log
+    text: str  # without timestamp and colour codes
+    step: str | None = None
+    time: str = ""
+
+
+@dataclass
+class Request:
+    text: str
+    workflow: str | None = None
+    note: str = ""  # what the user wrote next to the log
+    source: dict[str, Any] = field(default_factory=lambda: {"kind": "paste"})
+    step: str | None = None  # known from the GitHub API
+    step_started: str | None = None
+    step_completed: str | None = None
+
+
+# --- (b) structure of the log ---
+
+
+def normalize(text: str) -> str:
+    """Plain text with the same number of lines: no colour codes, and progress bars reduced to their last state."""
+    text = ANSI_RE.sub("", text.replace("\r\n", "\n"))
+    lines = (line.rstrip("\r").rsplit("\r", 1)[-1] for line in text.split("\n"))
+    return CONTROL_RE.sub("", "\n".join(lines))
+
+
+def parse(text: str) -> list[Line]:
+    """Lines with their original number (a shortened log says how many lines are missing) and their step."""
+    lines: list[Line] = []
+    number, step = 0, None
+    for raw in text.split("\n"):
+        omitted = logtext.OMITTED_RE.match(raw)
+        if omitted:
+            number += int(omitted[1])
+            continue
+        number += 1
+        if m := CLI_LINE_RE.match(raw):
+            lines.append(Line(number, m[4], m[2] if m[2] != "UNKNOWN STEP" else step, m[3][:19]))
+            continue
+        time, body = "", raw
+        if m := TIME_RE.match(raw):
+            time, body = m[1], raw[m.end() :]
+        if (g := GROUP_RE.match(body)) and g[1].startswith("Run "):
+            step = g[1].strip()
+        elif body.startswith("Post job cleanup"):
+            step = "Post job cleanup"
+        lines.append(Line(number, body, step, time))
+    return lines
+
+
+def _step_range(lines: list[Line], request: Request) -> range | None:
+    """Lines of the failing step: known from the API, else the step of the first error marker."""
+    if request.step:
+        named = [i for i, line in enumerate(lines) if line.step == request.step]
+        if not named and request.step_started and request.step_completed:  # a step with its own name
+            since, until = request.step_started[:19], request.step_completed[:19]
+            named = [i for i, line in enumerate(lines) if line.time and since <= line.time <= until]
+        if named:
+            return range(named[0], named[-1] + 1)
+    marker = next((i for i, line in enumerate(lines) if STEP_ERROR_RE.match(line.text)), None)
+    if marker is None:
+        return None
+    start = marker
+    while start > 0 and lines[start - 1].step == lines[marker].step:
+        start -= 1
+    return range(start, marker + 1)
+
+
+def _first_error(lines: list[Line], region: range) -> int | None:
+    """The first line that states an error. The echoed command and warnings are skipped, and the bare "exit code 1"
+    line only counts when nothing else explains the failure."""
+    in_header = False
+    weak = result = None
+    for i in region:
+        text = lines[i].text
+        if text.startswith("##[group]"):
+            in_header = True
+        elif text.startswith("##[endgroup]"):
+            in_header = False
+        elif (
+            in_header
+            or HEADING_RE.match(text)
+            or not logtext.is_error(text)
+            or WARNING_RE.search(text)
+            and not logtext.STRONG_ERROR_RE.search(text)
+        ):
+            continue
+        elif RESULT_ONLY_RE.match(text.strip()):
+            result = i if result is None else result
+        elif logtext.STRONG_ERROR_RE.search(text):
+            return i if weak is None or i - weak > EXCERPT_BEFORE else weak
+        elif weak is None:
+            weak = i
+    return weak if weak is not None else result
+
+
+def _exit_code(lines: list[Line], region: range) -> int | None:
+    for i in reversed(region):
+        if m := EXIT_CODE_RE.search(lines[i].text):
+            return int(m[1])
+    return None
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= MAX_EXCERPT_LINE else text[: MAX_EXCERPT_LINE - 1] + "…"
+
+
+def _excerpt(lines: list[Line], centers: list[int], region: range) -> list[int]:
+    """Indexes of the lines shown to the user and the LLM: around each center, then the end of the failing step."""
+    wanted: dict[int, None] = {}
+    for c in centers:
+        wanted.update(dict.fromkeys(range(max(c - EXCERPT_BEFORE, 0), min(c + EXCERPT_AFTER + 1, len(lines)))))
+    wanted.update(dict.fromkeys(range(max(region.stop - EXCERPT_BEFORE, region.start), region.stop)))
+    kept: list[int] = []
+    chars = 0
+    for i in [*centers, *wanted]:  # the centers first, so they survive the limits
+        if i in kept:
+            continue
+        chars += min(len(lines[i].text), MAX_EXCERPT_LINE) + 8
+        if len(kept) >= MAX_EXCERPT_LINES or chars > MAX_EXCERPT_CHARS:
+            break
+        kept.append(i)
+    return sorted(kept)
+
+
+# --- (d) documentation ---
+
+
+def _documentation(query: str, retriever: retrieval.Retriever, embed: bool, stats: dict) -> list[dict]:
+    if not query:
+        return []
+    if embed:
+        try:
+            return retriever.search(query, gemini.embed_query)[:4]
+        except providers.FAILOVER_ERRORS:
+            stats["docs_search_error"] = "unavailable"
+    return retriever.keyword_search(query, 3)
+
+
+# --- (e) the LLM ---
+
+
+def _prompt(
+    request: Request, shown: list[Line], facts: dict, match: known_failures.Match | None, chunks: list[dict]
+) -> str:
+    from devops_copilot import chat
+
+    def data(tag: str, text: str) -> str:
+        return f"<{tag}>\n{text.replace(f'</{tag}', f'<_/{tag}')}\n</{tag}>"
+
+    parts = [
+        f"CONTEXT:\n{chat.build_context(chunks) or '(no documentation found)'}",
+        f"FACTS FROM CODE:\n{json.dumps(facts)}",
+    ]
+    if match:
+        hint = {
+            "title": match.failure.title,
+            "cause": match.fill(match.failure.cause),
+            "fix": match.fill(match.failure.fix),
+        }
+        parts.append(f"KNOWN FAILURE THAT MATCHES (check it against the log):\n{json.dumps(hint)}")
+    if request.workflow:
+        parts.append(data("workflow", request.workflow[:MAX_WORKFLOW_CHARS]))
+    parts.append(data("log", "\n".join(f"{line.n}: {_clip(line.text)}" for line in shown)))
+    if request.note:
+        parts.append(f"USER NOTE: {request.note[:2000]}")
+    return "\n\n".join(parts)
+
+
+def parse_reply(text: str) -> dict | None:
+    """The JSON object in the reply. Models like to wrap it in a code fence or a sentence."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        reply = json.loads(text[start : end + 1], strict=False)
+    except json.JSONDecodeError:
+        return None
+    return reply if isinstance(reply, dict) else None
+
+
+# --- (f) checks ---
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().rstrip("…")
+
+
+def verify_evidence(quotes: Any, shown: list[Line]) -> list[dict]:
+    """Only quotes that are really in the log. A right quote with a wrong number gets the right number."""
+    by_number = {line.n: line for line in shown}
+    found: dict[int, dict] = {}
+    for quote in quotes if isinstance(quotes, list) else []:
+        if not isinstance(quote, dict):
+            continue
+        text = _squash(str(quote.get("text") or ""))
+        try:
+            number = int(quote.get("line") or 0)
+        except (TypeError, ValueError):
+            number = 0
+        if len(text) < 4:
+            continue
+        candidates = [by_number[number]] if number in by_number else []
+        line = next((item for item in [*candidates, *shown] if text in _squash(item.text)), None)
+        if line:
+            found.setdefault(line.n, {"line": line.n, "text": _clip(line.text)})
+    return list(found.values())[:MAX_EVIDENCE]
+
+
+def _job_steps(workflow: dict) -> dict[str, int]:
+    jobs = workflow.get("jobs")
+    if not isinstance(jobs, dict):
+        return {}
+    return {str(name): len(job.get("steps") or []) if isinstance(job, dict) else 0 for name, job in jobs.items()}
+
+
+USES_RE = re.compile(r"^\s*-?\s*uses:\s*[\"']?([^\s\"'@#]+)", re.MULTILINE)
+SECRET_RE = re.compile(r"secrets(?:\.|\[['\"])([\w-]+)")
+LINK_RE = re.compile(r"https?://[^\s\"'`)]+")
+GRANT_RE = re.compile(r"^\s*([\w-]+):\s*(write(?:-all)?)\s*(?:#.*)?$|^\s*(permissions):\s*(write-all)", re.MULTILINE)
+
+
+def check_patch(original: str, patched: str) -> dict:
+    """Run the linters on a proposed workflow and list everything new in it that deserves a second look."""
+    checks: dict[str, Any] = {"yaml": False, "actionlint": None, "new_issues": []}
+    warnings: list[str] = []
+    patched = patched.replace("\r\n", "\n").strip("\n") + "\n"
+    result = {
+        "content": patched,
+        "diff": analyze.unified_diff(original, patched),
+        "checks": checks,
+        "warnings": warnings,
+        "verified": False,
+    }
+    try:
+        after = analyze.parse_yaml(patched)
+    except ValueError as e:
+        checks["new_issues"].append({"tool": "yaml", "line": 1, "message": str(e)[:300]})
+        return result
+    checks["yaml"] = True
+    try:
+        known = {i["message"] for i in analyze.run_actionlint(original)}
+        checks["new_issues"] = [i for i in analyze.run_actionlint(patched) if i["message"] not in known]
+        checks["actionlint"] = not checks["new_issues"]
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        log.warning("actionlint is not available; the patch was not linted")
+    try:
+        before_steps, after_steps = _job_steps(analyze.parse_yaml(original)), _job_steps(after)
+        for name, count in before_steps.items():
+            if after_steps.get(name, -1) < count:
+                warnings.append(f"removes steps from job {name}" if name in after_steps else f"removes job {name}")
+    except ValueError:
+        pass  # the original was not valid YAML, which may be the very failure
+    for pattern, what in ((USES_RE, "action"), (SECRET_RE, "secret"), (LINK_RE, "link")):
+        new = sorted(set(pattern.findall(patched)) - set(pattern.findall(original)))
+        warnings += [f"adds {what} {item}" for item in new]
+    grants = {next(filter(None, g)) for g in GRANT_RE.findall(patched)} - {
+        next(filter(None, g)) for g in GRANT_RE.findall(original)
+    }
+    warnings += [f"grants write access: {g}" for g in sorted(grants)]
+    result["verified"] = bool(checks["yaml"] and checks["actionlint"])
+    return result
+
+
+# --- the pipeline ---
+
+
+def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
+    """The whole pipeline. Returns the result that the API, the UI and the CLI show."""
+    text, removed = redact.redact(normalize(request.text))
+    note, more = redact.redact(request.note)
+    workflow = None
+    if request.workflow:
+        workflow, third = redact.redact(request.workflow.replace("\r\n", "\n"))
+        more = {**more, **third}
+    request = Request(text, workflow, note, request.source, request.step, request.step_started, request.step_completed)
+    lines = parse(text)
+    step = _step_range(lines, request)
+    region = step or range(len(lines))
+    first = _first_error(lines, region)
+    if first is None and step:
+        first = _first_error(lines, range(len(lines)))
+    match = known_failures.find([line.text for line in lines], step)
+    centers = [
+        i
+        for i in dict.fromkeys([match.line if match else None, first, *(match.related if match else ())])
+        if i is not None
+    ]
+    stats["redacted"] = sum(removed.values()) + sum(more.values())
+    stats["known_failure"] = match.failure.id if match else None
+
+    def shown_line(i: int) -> dict:
+        return {"line": lines[i].n, "text": _clip(lines[i].text)}
+
+    result: dict[str, Any] = {
+        "source": request.source,
+        "status": "not_enough_evidence",
+        "method": "rules",
+        "failing_step": request.step or (lines[step[-1]].step if step else None),
+        "exit_code": _exit_code(lines, region),
+        "first_error": shown_line(first) if first is not None else None,
+        "known_failure": match.failure.id if match else None,
+        "title": "Not enough evidence",
+        "root_cause": NOT_ENOUGH,
+        "confidence": "low",
+        "evidence": [],
+        "fix": "",
+        "verify": "",
+        "patch": None,
+        "redacted": {k: removed.get(k, 0) + more.get(k, 0) for k in {**removed, **more}},
+        "checks": {"evidence": False, "citations": None},
+        "sources": [],
+        "excerpt": [],
+        "notice": None,
+    }
+    if match:
+        rule = match.failure
+        result.update(
+            status="diagnosed",
+            title=rule.title,
+            root_cause=match.fill(rule.cause),
+            confidence="high" if rule.priority >= 80 and step is not None and match.line in step else "medium",
+            # A generic rule ("a build step failed") only names the symptom, so show the first error next to it.
+            evidence=[
+                shown_line(i)
+                for i in sorted(
+                    {match.line, *match.related, *([first] if first is not None and rule.priority < 50 else [])}
+                )
+            ],
+            fix=match.fill(rule.fix),
+            verify=match.fill(rule.verify),
+        )
+        result["checks"]["evidence"] = True
+    elif first is not None:
+        result["evidence"] = [shown_line(first)]
+        result["fix"] = (
+            "Look at the lines around the first error below. Paste more of the log or the workflow file for a better answer."
+        )
+        result["checks"]["evidence"] = True
+    if not centers:  # nothing that looks like an error: do not spend an LLM call on guessing
+        result["fix"] = "Paste the whole log of the failed step, including the lines before the final error."
+        result["excerpt"] = [shown_line(i) for i in _excerpt(lines, [], region)][-40:]
+        return result
+
+    shown = [lines[i] for i in _excerpt(lines, centers, region)]
+    result["excerpt"] = [{"line": line.n, "text": _clip(line.text)} for line in shown]
+    query = match.failure.docs if match else lines[centers[0]].text[:300]
+    chunks = _documentation(query, retriever, use_llm, stats)
+    stats["chunks_retrieved"] = len(chunks)
+    result["sources"] = [{"n": n, "title": c["title"], "url": c["url"]} for n, c in enumerate(chunks, 1)]
+    if use_llm:
+        _ask_llm(request, result, shown, match, chunks, stats)
+    return result
+
+
+def _ask_llm(
+    request: Request,
+    result: dict,
+    shown: list[Line],
+    match: known_failures.Match | None,
+    chunks: list[dict],
+    stats: dict,
+) -> None:
+    """Improve `result` with the LLM's answer, but only with the parts that pass the checks."""
+    facts = {k: result[k] for k in ("failing_step", "exit_code", "first_error")}
+    usage: dict = {}
+    try:
+        reply = parse_reply(
+            "".join(providers.stream(prompts.DIAGNOSE_JSON, [], _prompt(request, shown, facts, match, chunks), usage))
+        )
+    except providers.FAILOVER_ERRORS as e:
+        log.warning("diagnosis without LLM (%s)", type(e).__name__)
+        stats["llm_error"] = type(e).__name__
+        result["notice"] = NO_LLM_NOTICE
+        return
+    stats.update(usage)
+    evidence = verify_evidence(reply.get("evidence"), shown) if reply else []
+    cause = str((reply or {}).get("root_cause") or "").strip()
+    if reply is None or (reply.get("enough_evidence") is not False and (not evidence or not cause)):
+        stats["llm_rejected"] = True
+        result["notice"] = BAD_LLM_NOTICE
+        return
+    if reply.get("enough_evidence") is False:
+        if result["status"] != "diagnosed" and reply.get("missing"):
+            result["fix"] = str(reply["missing"])[:2000]
+            result["method"] = "rules+llm"
+        return
+    confidence = str(reply.get("confidence")).lower()
+    numbers = [
+        int(n)
+        for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", f"{cause} {reply.get('fix')}")
+        for n in group.split(",")
+    ]
+    result.update(
+        status="diagnosed",
+        method="rules+llm" if match else "llm",
+        title=str(reply.get("title") or result["title"])[:160],
+        root_cause=cause[:3000],
+        confidence=confidence if confidence in ("high", "medium", "low") else "low",
+        evidence=evidence,
+        fix=str(reply.get("fix") or result["fix"])[:6000],
+        verify=str(reply.get("verify") or result["verify"])[:3000],
+    )
+    result["checks"] = {
+        "evidence": True,
+        "citations": all(1 <= n <= len(chunks) for n in numbers) if numbers else None,
+    }
+    patched = reply.get("patched_workflow")
+    if (
+        request.workflow
+        and isinstance(patched, str)
+        and patched.strip()
+        and patched.strip() != request.workflow.strip()
+    ):
+        result["patch"] = check_patch(request.workflow, patched)
+
+
+# --- output ---
+
+
+def _fence(text: str) -> str:
+    """A code fence that the text cannot close."""
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _no_mentions(text: str) -> str:
+    """A pasted comment must not notify people named in a log."""
+    return re.sub(r"(?<![\w`/.])@(?=[A-Za-z0-9])", "@\u200b", text)
+
+
+def to_markdown(result: dict) -> str:
+    """The diagnosis as a GitHub comment. Also the text that is saved in the conversation."""
+    out = [f"### CI failure: {_no_mentions(result['title'])}", ""]
+    where = [f"**Failing step:** `{result['failing_step'].replace('`', '')}`"] if result["failing_step"] else []
+    if result["exit_code"] is not None:
+        where.append(f"**Exit code:** {result['exit_code']}")
+    where.append(f"**Confidence:** {result['confidence']}")
+    out += [" · ".join(where), "", f"**Root cause:** {_no_mentions(result['root_cause'])}", ""]
+    if result["evidence"]:
+        quoted = "\n".join(f"{e['line']}: {e['text']}" for e in result["evidence"])
+        fence = _fence(quoted)
+        out += ["**Evidence** (line numbers of the log)", f"{fence}text", quoted, fence, ""]
+    if result["fix"]:
+        out += [f"**Fix**\n\n{_no_mentions(result['fix'])}", ""]
+    patch = result["patch"]
+    if patch:
+        fence = _fence(patch["diff"])
+        state = "passes YAML parsing and actionlint" if patch["verified"] else "**not verified**"
+        out += [
+            f"**Suggested workflow change** (AI suggestion, {state})",
+            f"{fence}diff",
+            patch["diff"].rstrip("\n"),
+            fence,
+            "",
+        ]
+        out += [f"- Check this: {w}" for w in patch["warnings"]] + ([""] if patch["warnings"] else [])
+    if result["verify"]:
+        out += [f"**How to verify:** {_no_mentions(result['verify'])}", ""]
+    if result["sources"]:
+        out += ["**Documentation:** " + ", ".join(f"[{s['title']}]({s['url']})" for s in result["sources"]), ""]
+    made_by = {"rules": "built-in rules", "llm": "an AI model", "rules+llm": "built-in rules and an AI model"}[
+        result["method"]
+    ]
+    out.append(f"<sub>DevOps Copilot, by {made_by}. Check it before you apply it.</sub>")
+    return "\n".join(out)
+
+
+def events(result: dict) -> Iterator[dict]:
+    """The same SSE events as every other answer; the done event carries the result card."""
+    text = to_markdown(result)
+    yield {"event": "delta", "text": text}
+    yield {
+        "event": "done",
+        "sources": result["sources"],
+        "citation_ok": result["checks"]["citations"] is not False,
+        "diagnosis": {**result, "comment": text},
+        **({"notice": result["notice"]} if result["notice"] else {}),
+    }
+
+
+def from_message(message: str) -> Request:
+    """A chat message: an Actions URL, or a pasted log that may come with its workflow file."""
+    ref = ghlogs.find_url(message)
+    if ref:
+        return from_url(ref, note=message)
+    body, workflow = split_workflow(message)
+    return Request(body, workflow)
+
+
+def split_workflow(message: str) -> tuple[str, str | None]:
+    """The message without its fenced workflow file, and that file."""
+    workflow = analyze.extract_yaml(message)
+    if workflow is None or "```" not in message:
+        return ("" if workflow else message), workflow
+    for block in analyze.FENCE_RE.finditer(message := message.replace("\r\n", "\n")):
+        if analyze.extract_yaml(block[0]) == workflow:
+            message = message.replace(block[0], "")
+            break
+    return re.sub(r"^[ \t]*```[^\n`]*$", "", message, flags=re.MULTILINE), workflow
+
+
+def from_url(ref: ghlogs.RunRef, note: str = "") -> Request:
+    fetched = ghlogs.fetch(ref)
+    source = {
+        "kind": "url",
+        "url": fetched.run_url,
+        "repo": fetched.repo,
+        "job": fetched.job,
+        "workflow": fetched.workflow_path,
+    }
+    return Request(
+        fetched.text, fetched.workflow, note, source, fetched.step, fetched.step_started, fetched.step_completed
+    )
+
+
+def saved_message(request: Request) -> str:
+    """What the conversation keeps of the user's input: redacted and short."""
+    if request.source["kind"] == "url":
+        return f"{PASTE_TITLE} {request.source['url']}"
+    if request.source["kind"] == "file":
+        return f"{PASTE_TITLE} {request.source['name']}"
+    text = logtext.condense(redact.redact(normalize(request.text).strip())[0], 4000)
+    fence = _fence(text)
+    return f"{PASTE_TITLE}\n{fence}log\n{text}\n{fence}"

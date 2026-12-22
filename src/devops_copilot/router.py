@@ -14,7 +14,7 @@ Routes
 import re
 from dataclasses import dataclass
 
-from devops_copilot import logtext
+from devops_copilot import ghlogs, logtext
 
 MODES = ("auto", "docs", "web", "general", "code")
 
@@ -93,8 +93,8 @@ class Route:
 
 
 def is_failure(message: str) -> bool:
-    """A pasted error or log, as opposed to a question about an error term."""
-    if logtext.looks_like_log(message):
+    """A pasted error or log, or a link to an Actions run, as opposed to a question about an error term."""
+    if logtext.looks_like_log(message) or ghlogs.find_url(message):
         return True
     if not FAILURE_RE.search(message):
         return False

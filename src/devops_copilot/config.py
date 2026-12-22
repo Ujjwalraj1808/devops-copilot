@@ -81,3 +81,10 @@ MAX_FILE_CHARS = 60_000  # extracted text kept per file (longer files are trunca
 MAX_FILES_PER_MESSAGE = 3
 MAX_PDF_PAGES = 200
 MAX_MESSAGE_CHARS = 20_000
+
+# --- CI failure doctor ---
+MAX_LOG_CHARS = 1_000_000  # pasted log; larger ones can be uploaded as a file
+MAX_REMOTE_LOG_BYTES = 20 * 1024 * 1024  # log fetched from a GitHub Actions run
+GITHUB_FETCH_SECONDS = 30  # for all requests of one run together
+# A GITHUB_TOKEN may see private repositories, but whoever can open this app would then see their logs. Off by default.
+ALLOW_PRIVATE_REPOS = (os.environ.get("ALLOW_PRIVATE_REPOS") or "").lower() in ("1", "true", "yes")

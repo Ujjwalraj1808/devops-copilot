@@ -17,7 +17,7 @@ MAX_WINDOWS = 400
 # Lines that name a failure for certain, then lines that probably do.
 STRONG_ERROR_RE = re.compile(
     r"##\[error\]|::error|\bnpm ERR!|\bnpm error\b|\bfatal:|\bpanic:|traceback \(most recent|\bERROR: |"
-    r"exit(?:ed)?(?: with)?(?: exit)? (?:code|status):? [1-9]|\*\*\* .*\bError \d|ImagePullBackOff|ErrImagePull|"
+    r"exit(?:ed)?(?: with)?(?: exit)? (?:code|status):? [1-9]|\*\*\* (?:\[|.*\bError \d)|segmentation fault|ImagePullBackOff|ErrImagePull|"
     r"CrashLoopBackOff|OOMKilled|permission denied|no space left on device|failed to solve",
     re.IGNORECASE,
 )

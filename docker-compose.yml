@@ -12,6 +12,8 @@ services:
       # Groq and then to a local Ollama when Gemini is busy or out of quota (see .env.example).
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-} # optional, read-only: logs from an Actions run URL
+      ALLOW_PRIVATE_REPOS: ${ALLOW_PRIVATE_REPOS:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-} # set it when Caddy/nginx is in front (see DEPLOY.md)
     extra_hosts:

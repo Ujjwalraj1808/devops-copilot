@@ -42,6 +42,8 @@ CREATE INDEX IF NOT EXISTS files_by_conversation ON files(conversation_id);
 def make_title(message: str) -> str:
     if message.startswith("Analyze this workflow"):
         return "Workflow analysis"
+    if message.startswith("Diagnose this failure:"):
+        return "CI failure"
     first = next((line.strip() for line in message.splitlines() if line.strip()), "New chat")
     first = re.sub(r"\s+", " ", first.strip("`# "))
     return first if len(first) <= TITLE_CHARS else first[: TITLE_CHARS - 1].rstrip() + "…"

@@ -3,13 +3,14 @@
     POST /chat                      SSE stream: routed answer (docs RAG / web search / code / files / general)
     POST /upload                    attach a PDF, DOCX, text or code file to a conversation
     GET  /conversations[/{id}]      saved conversations;  DELETE /conversations/{id}
+    POST /diagnose                  SSE stream: root cause of a failed CI log, file or Actions run
     POST /analyze                   GitHub Actions workflow analysis (actionlint + WorkflowTrim + diff)
     GET  /health, GET /ready        process is up; database and docs index status
     GET  /                          static frontend
 
 Conversations belong to a random anonymous owner cookie (no accounts): another browser gets 404 for them.
 
-Every /chat, /upload and /analyze request ends with one JSON log line (route, latency, status, chunks retrieved,
+Every /chat, /upload, /diagnose and /analyze request ends with one JSON log line (route, latency, status, chunks retrieved,
 citation_ok, tokens when the API reported them). User messages, file contents and the API key are never logged.
 """
 
@@ -30,16 +31,30 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Path, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from google.genai import errors as genai_errors
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from devops_copilot import analyze, assistant, chat, config, files, gemini, netguard, retrieval, store
+from devops_copilot import (
+    analyze,
+    assistant,
+    chat,
+    config,
+    diagnose,
+    files,
+    gemini,
+    ghlogs,
+    netguard,
+    retrieval,
+    router,
+    store,
+)
 from devops_copilot.errors import ProviderError
 
 log = logging.getLogger("devops_copilot")
-RATE_LIMITED_ROUTES = ("/chat", "/analyze", "/upload")
+RATE_LIMITED_ROUTES = ("/chat", "/analyze", "/upload", "/diagnose")
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 MAX_BODY_BYTES = 1024 * 1024  # JSON bodies other than uploads
 MAX_UPLOAD_BODY_BYTES = config.MAX_UPLOAD_BYTES * 4 // 3 + 4096  # base64 overhead
+MAX_DIAGNOSE_BODY_BYTES = config.MAX_LOG_CHARS * 4 + 512 * 1024  # UTF-8 plus the workflow and JSON escapes
 MAX_FILES_PER_CONVERSATION = 10
 OWNER_COOKIE = "dc_owner"
 OWNER_COOKIE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # secrets.token_urlsafe(32)
@@ -131,7 +146,7 @@ def is_https(request: Request) -> bool:
 
 
 def body_limit(path: str) -> int:
-    return MAX_UPLOAD_BODY_BYTES if path == "/upload" else MAX_BODY_BYTES
+    return {"/upload": MAX_UPLOAD_BODY_BYTES, "/diagnose": MAX_DIAGNOSE_BODY_BYTES}.get(path, MAX_BODY_BYTES)
 
 
 def owner_store(request: Request) -> store.OwnerStore:
@@ -214,6 +229,24 @@ class UploadRequest(BaseModel):
     content_b64: str = Field(min_length=1, max_length=MAX_UPLOAD_BODY_BYTES)
 
 
+class DiagnoseRequest(BaseModel):
+    """One input: a pasted log, an uploaded file or an Actions run URL. A workflow file is optional and allows a patch."""
+
+    session_id: str = Field(pattern=ID_PATTERN)
+    text: str | None = Field(default=None, max_length=config.MAX_LOG_CHARS)
+    file_id: str | None = Field(default=None, pattern=ID_PATTERN)
+    url: str | None = Field(default=None, max_length=500)
+    workflow: str | None = Field(default=None, max_length=diagnose.MAX_WORKFLOW_CHARS)
+    note: str = Field(default="", max_length=2000)
+    use_llm: bool = True
+
+    @model_validator(mode="after")
+    def exactly_one_input(self):
+        if sum(bool(v and v.strip()) for v in (self.text, self.file_id, self.url)) != 1:
+            raise ValueError("send exactly one of text, file_id or url")
+        return self
+
+
 def describe_failure(exc: Exception) -> str:
     """A safe, actionable message for a failure that happened after the SSE response started."""
     if isinstance(exc, genai_errors.APIError):
@@ -225,6 +258,8 @@ def describe_failure(exc: Exception) -> str:
         if code >= 500:
             return f"Gemini is temporarily unavailable (HTTP {code}). Please retry in a moment."
         return f"Gemini rejected the request (HTTP {code})."
+    if isinstance(exc, ghlogs.LogFetchError):
+        return str(exc)
     if isinstance(exc, ProviderError):
         if exc.code == 429:
             return f"Every configured AI provider is out of quota or rate-limited (last: {exc}). Retry later, or add GROQ_API_KEY / run Ollama as a fallback."
@@ -305,8 +340,9 @@ def post_chat(req: ChatRequest, request: Request):
     started = time.perf_counter()
     conversations = writable_store(request, req.session_id)
     stats: dict = {}
-    yaml_text = analyze.extract_yaml(req.message) if req.mode == "auto" else None
-    if yaml_text is not None:
+    around, yaml_text = diagnose.split_workflow(req.message) if req.mode == "auto" else ("", None)
+    # A workflow pasted together with its error is a failure to diagnose, not a file to review.
+    if yaml_text is not None and not router.is_failure(around):
         stats["route"] = "workflow"
         state = {"route": "workflow", "route_reason": "workflow YAML detected"}
         events = analysis_events(run_analysis(yaml_text, started), req.message, stats)
@@ -322,6 +358,32 @@ def post_chat(req: ChatRequest, request: Request):
             stats=stats,
         )
     return StreamingResponse(sse(events, "/chat", started, stats), media_type="text/event-stream")
+
+
+@app.post("/diagnose")
+def post_diagnose(req: DiagnoseRequest, request: Request):
+    started = time.perf_counter()
+    stats: dict = {}
+    conversations = writable_store(request, req.session_id)
+    if req.file_id:
+        found = conversations.get_files(req.session_id, [req.file_id])
+        if not found:
+            raise HTTPException(404, "File not found.")
+        source = {"kind": "file", "name": found[0]["name"]}
+        loaded = diagnose.Request(found[0]["text"], req.workflow, req.note, source)
+    elif req.url:
+        try:
+            loaded = diagnose.from_url(ghlogs.parse_url(req.url), req.note)
+        except ghlogs.LogFetchError as e:
+            log_request("/diagnose", e.status, started, {"error": "LogFetchError"})
+            raise HTTPException(e.status, str(e)) from e
+        loaded.workflow = req.workflow or loaded.workflow
+    else:
+        loaded = diagnose.Request(req.text or "", req.workflow, req.note)
+    events = assistant.diagnose_turn(
+        req.session_id, lambda: loaded, "Diagnose failure mode", req.use_llm, app.state.retriever, conversations, stats
+    )
+    return StreamingResponse(sse(events, "/diagnose", started, stats), media_type="text/event-stream")
 
 
 @app.post("/upload")

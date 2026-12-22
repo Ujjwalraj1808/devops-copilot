@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from xml.etree import ElementTree
 
-from devops_copilot import config, logtext
+from devops_copilot import config, logtext, redact
 
 CODE_EXTENSIONS = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".ts": "typescript", ".tsx": "tsx", ".jsx": "jsx",
@@ -148,6 +148,8 @@ def extract(filename: str, data: bytes) -> Extracted:
         raise FileError("The file has no text content.")
     chars = len(text)
     is_log = suffix == ".log" or (kind == "text" and logtext.looks_like_log(text))
+    if is_log:
+        text, _ = redact.redact(text)  # before it is stored
     # The error is usually at the end of a log, so a long one is shortened in the middle instead of cut off.
     kept = logtext.condense(text, config.MAX_FILE_CHARS) if is_log else text[: config.MAX_FILE_CHARS]
     return Extracted(name, kind, language, kept, chars, chars > config.MAX_FILE_CHARS)

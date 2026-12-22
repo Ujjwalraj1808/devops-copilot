@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from devops_copilot import chat, prompts, providers, retrieval, router, web
+from devops_copilot import chat, diagnose, prompts, providers, retrieval, router, web
 from devops_copilot import files as files_module
 from devops_copilot import store as store_module
 
@@ -23,7 +23,6 @@ log = logging.getLogger("devops_copilot")
 
 GENERAL_PROMPT = prompts.GENERAL
 CODE_PROMPT = prompts.CODE
-DIAGNOSE_PROMPT = prompts.DIAGNOSE
 FILES_PROMPT = prompts.FILES
 EMPTY_ANSWER = "The model returned an empty response. Please try again or rephrase the question."
 DOCS_MISS_NOTICE = "Not found in the indexed documentation, so this answer comes from a web search."
@@ -60,6 +59,23 @@ def persist_events(
             meta["files"] = state.get("files", [])
             store.add_turn(conversation_id, message, "".join(parts), meta, time.time())
         yield event
+
+
+def diagnose_turn(
+    conversation_id: str,
+    load: Callable[[], diagnose.Request],
+    reason: str,
+    use_llm: bool,
+    retriever: retrieval.Retriever,
+    store: store_module.OwnerStore,
+    stats: dict,
+) -> Iterator[dict]:
+    """Run the failure doctor and save the exchange. Only redacted text reaches the database."""
+    stats["route"] = "diagnose"
+    request = load()
+    events = diagnose.events(diagnose.diagnose(request, retriever, use_llm, stats))
+    state = {"route": "diagnose", "route_reason": reason}
+    yield from persist_events(store, conversation_id, diagnose.saved_message(request), events, state)
 
 
 def run_turn(
@@ -124,7 +140,9 @@ def run_turn(
     elif decision.name == "code":
         events = _llm_events(CODE_PROMPT, history, prompt, stats)
     elif decision.name == "diagnose":
-        events = _llm_events(DIAGNOSE_PROMPT, history, prompt, stats)
+        return diagnose_turn(
+            conversation_id, lambda: diagnose.from_message(message), decision.reason, True, retriever, store, stats
+        )
     elif decision.name == "files":
         events = _llm_events(FILES_PROMPT, history, prompt, stats)
     else:
