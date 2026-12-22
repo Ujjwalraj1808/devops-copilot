@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from xml.etree import ElementTree
 
-from devops_copilot import config
+from devops_copilot import config, logtext
 
 CODE_EXTENSIONS = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".ts": "typescript", ".tsx": "tsx", ".jsx": "jsx",
@@ -147,18 +147,21 @@ def extract(filename: str, data: bytes) -> Extracted:
     if not text:
         raise FileError("The file has no text content.")
     chars = len(text)
-    return Extracted(name, kind, language, text[: config.MAX_FILE_CHARS], chars, chars > config.MAX_FILE_CHARS)
+    is_log = suffix == ".log" or (kind == "text" and logtext.looks_like_log(text))
+    # The error is usually at the end of a log, so a long one is shortened in the middle instead of cut off.
+    kept = logtext.condense(text, config.MAX_FILE_CHARS) if is_log else text[: config.MAX_FILE_CHARS]
+    return Extracted(name, kind, language, kept, chars, chars > config.MAX_FILE_CHARS)
 
 
 def render_for_prompt(files: list[dict]) -> str:
     """Attachments as a prompt section. Each file is delimited so the model can tell data from instructions."""
     blocks = []
     for f in files:
-        note = (
-            f" (truncated: only the first {len(f['text'])} of {f['chars']} characters are included)"
-            if f["truncated"]
-            else ""
-        )
+        note = ""
+        if f["truncated"]:
+            shortened = any(logtext.OMITTED_RE.match(line) for line in f["text"].split("\n"))
+            what = "omitted parts are marked" if shortened else f"only the first {len(f['text'])} are included"
+            note = f" (truncated from {f['chars']} characters: {what})"
         body = f["text"].replace("</attachment", "<\\/attachment")  # the file cannot close its own delimiter
         blocks.append(f'<attachment name="{f["name"]}" type="{f["kind"]}"{note}>\n{body}\n</attachment>')
     return "\n\n".join(blocks)
