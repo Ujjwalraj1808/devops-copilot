@@ -28,7 +28,7 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run actionlint # lints this repository's own workflows
-      - run: uv run zizmor --offline .github # security checks for them and for dependabot.yml
+      - run: uv run zizmor --offline .github action.yml # security checks for them and for dependabot.yml
 
   test:
     runs-on: ubuntu-latest
@@ -48,6 +48,21 @@ jobs:
           name: coverage
           path: coverage.xml
           retention-days: 7
+
+  # Runs this repository's own GitHub Action, rules only, on a synthetic log.
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./ # zizmor: ignore[self-repository] (actionlint 1.7.12 does not know the new "$/" form)
+        with:
+          log-file: tests/fixtures/logs/npm-eresolve.log
+      - run: grep -q "ERESOLVE" "$SUMMARY"
+        env:
+          SUMMARY: ${{ runner.temp }}/devops-copilot.md
 
   audit:
     runs-on: ubuntu-latest

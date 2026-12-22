@@ -1,0 +1,47 @@
+name: DevOps Copilot failure doctor
+description: Explains a failed workflow run in the job summary, with the failing step, exact log lines and a fix.
+author: Ujjwalraj1808
+branding:
+  icon: activity
+  color: red
+
+inputs:
+  github-token:
+    description: Token that can read the logs of this run (permission `actions`, read).
+    default: ${{ github.token }}
+  log-file:
+    description: Diagnose this file instead of the logs of the current run.
+    default: ""
+  workflow-file:
+    description: Workflow file for `log-file`, so that a fix can be proposed and checked.
+    default: ""
+  gemini-api-key:
+    description: Optional. Without any key only the built-in rules run and nothing leaves GitHub.
+    default: ""
+  groq-api-key:
+    description: Optional, used when Gemini does not answer.
+    default: ""
+  comment:
+    description: "`true` also writes the diagnosis as a comment on the pull request (permission `pull-requests`, write)."
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: true
+        cache-dependency-glob: ${{ github.action_path }}/uv.lock
+    - name: Diagnose
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
+        GROQ_API_KEY: ${{ inputs.groq-api-key }}
+        LLM_PROVIDERS: gemini,groq
+        ALLOW_PRIVATE_REPOS: "true" # the token only reads the repository that runs this action
+        LOG_FILE: ${{ inputs.log-file }}
+        WORKFLOW_FILE: ${{ inputs.workflow-file }}
+        COMMENT: ${{ inputs.comment }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action.sh"

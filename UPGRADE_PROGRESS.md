@@ -24,10 +24,17 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
   `dist/workflowtrim-setup-uv-cache.patch` (against upstream commit `6bfac19`).
 - LLM patches are labelled "AI suggestion" and checked by all tools. This repo: actions pinned, Dependabot, zizmor in CI.
 
+### Phase 4: CLI, GitHub Action, MCP server
+- `cli.py` (`devops-copilot diagnose|analyze`, stdin, `--json`, `--no-llm`, exit codes 0/1/2).
+- `action.yml` + `scripts/action.sh`: job summary, optional PR comment, rules only without a key. CI runs it on a fixture.
+- `mcp_server.py`: `diagnose_log`, `analyze_workflow`, `search_docs`; read-only, no chat model. Checked over stdio.
+- UTF-16 text files (PowerShell's `>`) were rejected as binary; fixed in `files.py`.
+
 ## Next
-- Phase 4: CLI, GitHub Action, MCP server. Phase 5: evaluation, metrics, README.
+- Phase 5: evaluation, metrics, time budget, README.
 
 ## Not verified
+- The GitHub Action on a real failed run: reading a failed job's log while the run is still in progress, and PR comments.
 - Fetching logs from a run URL with a real `GITHUB_TOKEN` (GitHub answers 403 without one).
 - The new `refresh-docs.yml` has not run on GitHub, and it is unknown whether the `GEMINI_API_KEY` secret exists there.
 - `index_bundle download` against the real release: the release is not published yet (restoring the same file works).

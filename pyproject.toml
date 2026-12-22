@@ -20,9 +20,22 @@ dependencies = [
     "zizmor==1.33.1",
 ]
 
+[project.optional-dependencies]
+cli = [
+    "actionlint-py==1.7.12.25",
+]
+mcp = [
+    "mcp==2.4.0",
+]
+
+[project.scripts]
+devops-copilot = "devops_copilot.cli:main"
+devops-copilot-mcp = "devops_copilot.mcp_server:main"
+
 [dependency-groups]
 dev = [
     "actionlint-py==1.7.12.25",
+    "mcp==2.4.0",
     "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pytest==9.2.0",

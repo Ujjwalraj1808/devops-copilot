@@ -58,13 +58,13 @@ def supported_extensions() -> list[str]:
 
 
 def _decode(data: bytes) -> str:
-    if b"\x00" in data[:8192]:
-        raise FileError("This looks like a binary file; only text, code, PDF and DOCX files are supported.")
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # before the NUL check: UTF-16 text is full of NUL bytes
         try:
             return data.decode("utf-16")
         except UnicodeDecodeError:
             pass
+    if b"\x00" in data[:8192]:
+        raise FileError("This looks like a binary file; only text, code, PDF and DOCX files are supported.")
     return data.decode("utf-8-sig", errors="replace")
 
 

@@ -166,7 +166,7 @@ uv run pytest --cov              # tests (LLM, embedding and HTTP calls are fake
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                      # type check src/ and eval/
 uv run actionlint                # lint the GitHub workflows
-uv run zizmor --offline .github  # security checks for the workflows
+uv run zizmor --offline .github action.yml # security checks for the workflows
 ```
 
 Project layout:
