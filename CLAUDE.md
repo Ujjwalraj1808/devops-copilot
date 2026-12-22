@@ -3,8 +3,9 @@
 Memory for future sessions. Keep it short and true; update it when something here changes.
 
 ## Purpose
-Docs-grounded DevOps assistant. Answers GitHub Actions / Docker questions only from the official docs with
-verified `[n]` citations (hybrid RAG), analyzes pasted GitHub Actions workflows (actionlint + vendored WorkflowTrim,
+CI failure doctor and docs-grounded DevOps assistant. Diagnoses failed GitHub Actions logs (`diagnose.py`: redact ->
+failing step -> known failures -> docs -> LLM -> checks; rules-only without a key), answers GitHub Actions / Docker questions only from the official docs with
+`[n]` citations (hybrid RAG), analyzes pasted GitHub Actions workflows (actionlint + vendored WorkflowTrim,
 with a repair diff), and doubles as a general assistant (web search, code help, file Q&A). FastAPI backend + a
 single-page SSE UI.
 
@@ -38,7 +39,9 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run act
 uv run python -m devops_copilot.index_bundle download|pack   # prebuilt index: get it / write release files to dist/
 uv run devops-copilot diagnose LOG|RUN_URL|- [--no-llm] [--json]   # CLI (cli.py); also: analyze FOLDER|FILE|-
 uv run devops-copilot-mcp                             # read-only MCP server, stdio (mcp_server.py)
-uv run python eval/run_eval.py                        # full eval; needs GEMINI_API_KEY, costs quota
+uv run python eval/run_failures.py [--check|--llm]    # failure doctor eval; rules only needs no key
+uv run python eval/run_docs.py [--answers]            # vector / BM25 / hybrid, answers; needs GEMINI_API_KEY + index
+uv run python eval/run_eval.py                        # first docs eval; needs GEMINI_API_KEY, costs quota
 ```
 
 ## Conventions
@@ -61,6 +64,11 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   `tools`, never raised. LLM patches are labelled "AI suggestion" and count as verified only without new findings.
 - `action.yml` + `scripts/action.sh` run the CLI from this repo. Log text never goes to stdout there (a quoted line could
   act as a workflow command). `actionlint-py` and `mcp` are extras (`cli`, `mcp`), so the Docker image does not have them.
+- Say "citations" or "cited sources exist", not "verified citations": code only checks the numbers. Support is estimated by
+  an LLM judge in `eval/run_docs.py --answers`.
+- The `holdout` logs in `eval/failures/` must stay unseen by the rules. If you write a rule because of one, move that log
+  to `dev` and add a new holdout log. CI runs `eval/run_failures.py --check`.
+- Metric labels (`metrics.py`) come from fixed lists only.
 - Actions are pinned to commit SHAs; Dependabot updates them.
 - Commit after each step; never commit `.env`, `tmp/`, `data/`, PDFs.
 
@@ -104,8 +112,8 @@ uv run python eval/run_eval.py                        # full eval; needs GEMINI_
   `python -m devops_copilot.ingest` and check that every chunk got embedded before trusting an eval run.
 - `eval/run_eval.py` was run on 2026-12-15 (results in `eval/results.md`); `SIMILARITY_THRESHOLD = 0.70` was tuned on
   the partial index and has not been re-tuned.
-- On 2026-12-08 Gemini returned 503/timeouts all afternoon and then 429 (free daily quota used up). A total time
-  budget across the whole chain is not implemented (each provider has its own timeout).
+- On 2026-12-08 Gemini returned 503/timeouts all afternoon and then 429 (free daily quota used up). `LLM_BUDGET_SECONDS`
+  (`timelimit.py`) now limits the search for a provider; it applies per LLM call, so a rewrite plus an answer has two.
 - Groq free tier returns 429 after a few quick docs questions (each sends ~4,100 prompt tokens); Ollama then answers.
 - Ollama `llama3.2:3b` on this CPU-only laptop: 53–166 s per docs answer and it ignores the `[n]` citation format
   (UI shows the citation warning). A larger local model would cite better but be slower.

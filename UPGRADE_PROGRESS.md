@@ -30,10 +30,20 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
 - `mcp_server.py`: `diagnose_log`, `analyze_workflow`, `search_docs`; read-only, no chat model. Checked over stdio.
 - UTF-16 text files (PowerShell's `>`) were rejected as binary; fixed in `files.py`.
 
+### Phase 5: evaluation and operations
+- `eval/run_failures.py`: 34 dev + 24 holdout logs, rules only and rules + LLM. The rules check runs in CI.
+- `eval/run_docs.py`: 64 harder questions; vector, BM25 and hybrid compared; answers checked by an LLM judge.
+- The word "verified" is gone for citations: 130 of 144 cited sentences were judged supported.
+- `/metrics` behind `METRICS_TOKEN`, Compose profile `monitoring`, `LLM_BUDGET_SECONDS`.
+- README rewritten; its quick start was run in a fresh clone (without Docker).
+
 ## Next
-- Phase 5: evaluation, metrics, time budget, README.
+- Nothing open in the plan. Ideas from the results: hybrid search ranks slightly worse than vector search alone, and 8 of 50
+  answerable docs questions were refused by Flash-Lite.
 
 ## Not verified
+- The Docker image and the monitoring profile were not built or started (Docker was not running); `docker compose config`
+  accepts both. zizmor in the image is therefore untested.
 - The GitHub Action on a real failed run: reading a failed job's log while the run is still in progress, and PR comments.
 - Fetching logs from a run URL with a real `GITHUB_TOKEN` (GitHub answers 403 without one).
 - The new `refresh-docs.yml` has not run on GitHub, and it is unknown whether the `GEMINI_API_KEY` secret exists there.

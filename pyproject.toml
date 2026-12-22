@@ -1,7 +1,7 @@
 [project]
 name = "devops-copilot"
 version = "2.0.0"
-description = "Docs-grounded DevOps assistant: hybrid RAG over GitHub Actions and Docker docs with verified citations, plus workflow analysis."
+description = "CI failure doctor for GitHub Actions: failing step, root cause with log lines, checked fixes; plus docs answers with citations."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -1,6 +1,6 @@
 """The assistant pipeline: route a message, answer it, persist the exchange.
 
-    message -> router.route -> docs (RAG, verified citations) | web (Google Search grounding)
+    message -> router.route -> docs (RAG, citations) | web (Google Search grounding)
                               | code | files | diagnose | general
     A docs miss falls back to web search (DevOps topics) or general chat (everything else) unless the user forced
     "docs" mode, which keeps the strict "I couldn't find this in the documentation I have." behaviour.

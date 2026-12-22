@@ -9,7 +9,7 @@ UPGRADE_PROGRESS.md.
 ## What it is
 
 **One line:** A docs-grounded DevOps assistant that answers GitHub Actions and Docker questions from the
-official documentation with verified citations, analyzes GitHub Actions workflows, and keeps answering by failing
+official documentation with numbered citations, analyzes GitHub Actions workflows, and keeps answering by failing
 over between Gemini, Groq and a local Ollama model.
 
 **One paragraph:** DevOps Copilot is a FastAPI web app with a streaming chat UI. For DevOps questions it runs hybrid
@@ -58,10 +58,14 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - Docker image + Compose one-command run; CI with lint, type check, tests + coverage floor, dependency audit, image
   smoke test, Trivy scan
 
+- CI failure doctor: log or run URL in, failing step, cause, log lines and checked fix out; 34 known failures as data
+- Security findings with zizmor next to actionlint and WorkflowTrim
+- Command line tool, GitHub Action and read-only MCP server on the same core
+- Token-protected Prometheus metrics, optional Grafana profile, time budget across LLM providers
+
 ### NOT implemented (or not verified)
 - User accounts / authentication (chats belong to an anonymous browser cookie)
 - Persistent or multi-process rate limiting and docs sessions (in memory, single process)
-- A total time budget across the whole provider chain (each provider has its own timeout)
 - A deployment on AWS: DEPLOY.md is a guide, no deployment was measured
 - AWS documentation: only two short example notes are indexed
 - Kubernetes / Terraform / Helm — none in this project
@@ -100,6 +104,15 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 | Full eval, 35 questions (30 in-docs, 5 out-of-docs) | retrieval hit rate 100% (30/30), keyword match 100% (30/30), correct citations 100% (30/30), out-of-docs refusal 100% (5/5) | `eval/run_eval.py`, latest of 3 runs, 2026-12-15. Run 1 (121 chunks missing): 87% / 93% / 97% / 100%. Run 2 (full index, before the citation-checker fix): 100% / 100% / 97% / 100%. Keyword match is a proxy, not a human accuracy check |
 | Eval latency | average 2.0 s, P95 2.8 s | latest run, 4 HTTP 429 fallbacks; run 1 averaged 11.5 s with 9 read timeouts, so this depends on provider load |
 
+### Measured on 2026-12-22 (branch `upgrade/failure-doctor`)
+
+| Metric | Value | How it was measured |
+|---|---|---|
+| Failure diagnosis, rules only | cause correct 34/34 on dev logs, 5/22 on holdout logs (1 wrong, 16 without a cause) | `eval/run_failures.py`, 58 synthetic logs, keyword check |
+| Failure diagnosis, rules + LLM | cause correct 34/34 (dev), 22/22 (holdout) | same with `--llm`, `gemini-3.5-flash-lite`, one run |
+| Right page in the top 6, 80 questions | vector 99%, BM25 72%, hybrid 98% (MRR 0.95 / 0.52 / 0.86) | `eval/run_docs.py`, index of 2,219 chunks |
+| Docs answers, 64 harder questions | 42/50 answered, 130/144 cited sentences supported (LLM judge), 14/14 near-misses refused, 1/10 injections worked | `eval/run_docs.py --answers`, one run |
+
 ## Before vs. after
 
 | Area | Before | After |
@@ -123,7 +136,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 
 ### Resume bullets
 - Built a docs-grounded DevOps assistant (FastAPI, Gemini, ChromaDB + BM25 hybrid retrieval with Reciprocal Rank
-  Fusion) that answers only from official GitHub Actions and Docker docs with machine-verified citations.
+  Fusion) that answers only from official GitHub Actions and Docker docs, with a check that every citation points to a retrieved source.
 - Designed a multi-provider LLM failover chain (Gemini → Groq → local Ollama) with a provider cool-down; when Gemini
   was overloaded or out of quota, measured answer time fell from 176 s to 33–78 s, and to 4 s once the cool-down
   routed requests straight to the fallback.
@@ -148,7 +161,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 > #DevOps #RAG #LLM #Python #Docker #GitHubActions
 
 ### GitHub
-- **Description:** Docs-grounded DevOps assistant: hybrid RAG over GitHub Actions & Docker docs with verified
+- **Description:** Docs-grounded DevOps assistant: hybrid RAG over GitHub Actions & Docker docs with
   citations, workflow analysis (actionlint + WorkflowTrim), and a Gemini → Groq → Ollama failover chain.
 - **Topics:** `rag`, `llm`, `fastapi`, `gemini`, `groq`, `ollama`, `chromadb`, `bm25`, `devops`, `github-actions`,
   `docker`, `actionlint`, `python`, `uv`
