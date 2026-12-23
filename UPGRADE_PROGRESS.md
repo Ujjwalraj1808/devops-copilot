@@ -37,6 +37,10 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
 - `/metrics` behind `METRICS_TOKEN`, Compose profile `monitoring`, `LLM_BUDGET_SECONDS`.
 - README rewritten; its quick start was run in a fresh clone (without Docker).
 
+### After the merge (2026-12-23)
+- Release `docs-index-2026-12-15` is published; `index_bundle download` restored 2,219 of 2,219 chunks from it.
+- `refresh-docs.yml` succeeded on GitHub: https://github.com/Ujjwalraj1808/devops-copilot/actions/runs/51237549824
+
 ## Next
 - Nothing open in the plan. Ideas from the results: hybrid search ranks slightly worse than vector search alone, and 8 of 50
   answerable docs questions were refused by Flash-Lite.
@@ -47,11 +51,7 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
 - PR comments of the GitHub Action. The rest of it was tested on 2026-12-23 on a job that failed on purpose (rules only,
   temporary branch, since deleted): https://github.com/Ujjwalraj1808/devops-copilot/actions/runs/51225260367
 - Fetching logs from a run URL with a personal `GITHUB_TOKEN`. The same code worked with the token of an Actions job.
-- The new `refresh-docs.yml` has not run on GitHub, and it is unknown whether the `GEMINI_API_KEY` secret exists there.
-- `index_bundle download` against the real release: the release is not published yet (restoring the same file works).
 - The full step logs of the two failed runs need a GitHub login; only their exit code was read.
 
 ## For the maintainer
 - Apply the WorkflowTrim patch upstream: `git apply workflowtrim-setup-uv-cache.patch`.
-- Publish the index: create a release with tag `docs-index-2026-12-15` and upload `dist/docs-index.zip` and
-  `dist/docs-index.zip.sha256`. The tag and hash are already pinned in `src/devops_copilot/docs_index.json`.
