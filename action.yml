@@ -31,6 +31,7 @@ runs:
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         enable-cache: true
+        ignore-empty-workdir: true # the job needs no checkout
         cache-dependency-glob: ${{ github.action_path }}/uv.lock
     - name: Diagnose
       shell: bash
