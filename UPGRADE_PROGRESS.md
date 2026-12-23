@@ -44,8 +44,9 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
 ## Not verified
 - The Docker image and the monitoring profile were not built or started (Docker was not running); `docker compose config`
   accepts both. zizmor in the image is therefore untested.
-- The GitHub Action on a real failed run: reading a failed job's log while the run is still in progress, and PR comments.
-- Fetching logs from a run URL with a real `GITHUB_TOKEN` (GitHub answers 403 without one).
+- PR comments of the GitHub Action. The rest of it was tested on 2026-12-23 on a job that failed on purpose (rules only,
+  temporary branch, since deleted): https://github.com/Ujjwalraj1808/devops-copilot/actions/runs/51225260367
+- Fetching logs from a run URL with a personal `GITHUB_TOKEN`. The same code worked with the token of an Actions job.
 - The new `refresh-docs.yml` has not run on GitHub, and it is unknown whether the `GEMINI_API_KEY` secret exists there.
 - `index_bundle download` against the real release: the release is not published yet (restoring the same file works).
 - The full step logs of the two failed runs need a GitHub login; only their exit code was read.
