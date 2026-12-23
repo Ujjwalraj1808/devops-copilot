@@ -46,3 +46,30 @@ def test_text_after_a_code_block_is_kept() -> None:
 def test_unclosed_block_while_streaming_is_code() -> None:
     html = render("intro\n```yaml\non: push")
     assert html.count("<pre") == 1 and "on: push" in html
+
+
+def render_card(diagnosis: dict) -> str:
+    page = INDEX.read_text(encoding="utf-8")
+    parts = page[page.index("function escapeHtml") : page.index("// ---------- Rendering helpers")]
+    parts += page[page.index("const mark =") : page.index("function finalHtml")]
+    script = parts + f"\nprocess.stdout.write(renderDiagnosis({json.dumps(diagnosis)}));"
+    assert NODE is not None
+    return subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, encoding="utf-8").stdout
+
+
+def test_diagnosis_card_escapes_the_log_and_shows_the_checks() -> None:
+    evil = "<img src=x onerror=alert(1)>"
+    checks = {"yaml": True, "actionlint": None, "zizmor": True, "workflowtrim": False, "new_issues": []}
+    html = render_card(
+        {
+            "title": evil, "root_cause": evil, "confidence": "high", "method": "llm", "status": "diagnosed",
+            "failing_step": evil, "exit_code": 1, "source": {"kind": "url", "url": "javascript:alert(1)", "repo": evil},
+            "evidence": [{"line": 4, "text": evil}], "excerpt": [{"line": 3, "text": "x"}, {"line": 4, "text": evil}],
+            "checks": {"evidence": True, "citations": False}, "fix": evil, "verify": evil, "sources": [],
+            "redacted": {"jwt": 2}, "patch": {"diff": f"+{evil}", "content": evil, "checks": checks, "warnings": [evil]},
+        }
+    )  # fmt: skip
+    assert "<img" not in html and "javascript:" not in html
+    assert 'data-line="4"' in html and '<div data-n="4" class="hit">' in html
+    assert "✓ Evidence is in the log" in html and "✗ Cites a source" in html and "actionlint did not run" in html
+    assert "2 secrets were removed" in html and "Copy as GitHub comment" in html

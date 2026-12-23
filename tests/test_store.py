@@ -5,7 +5,7 @@ from devops_copilot import config, files, store
 
 @pytest.fixture
 def db(tmp_path):
-    return store.ConversationStore(tmp_path / "t.db")
+    return store.ConversationStore(tmp_path / "t.db").scoped("me")
 
 
 def turn(db, cid, user, model, now, **meta):
@@ -57,17 +57,17 @@ def test_files_are_scoped_to_their_conversation_and_ordered(db):
     assert db.get_files("c1", []) == []
 
 
-def test_purge_removes_only_old_conversations(db):
+def test_purge_removes_only_old_conversations(db, tmp_path):
     turn(db, "old", "a", "b", 0.0)
     turn(db, "fresh", "a", "b", 10 * 86400.0)
-    assert db.purge_older_than(5, now=10 * 86400.0 + 1) == 1
+    assert store.ConversationStore(tmp_path / "t.db").purge_older_than(5, now=10 * 86400.0 + 1) == 1
     assert [c["id"] for c in db.list_conversations()] == ["fresh"]
 
 
 def test_store_survives_reopen(tmp_path):
     path = tmp_path / "persist.db"
-    store.ConversationStore(path).add_turn("c", "hello", "hi", {"route": "general"}, 1.0)
-    assert store.ConversationStore(path).get_conversation("c")["messages"][0]["text"] == "hello"
+    store.ConversationStore(path).scoped("me").add_turn("c", "hello", "hi", {"route": "general"}, 1.0)
+    assert store.ConversationStore(path).scoped("me").get_conversation("c")["messages"][0]["text"] == "hello"
 
 
 @pytest.mark.parametrize(

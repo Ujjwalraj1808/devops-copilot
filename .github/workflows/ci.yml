@@ -17,7 +17,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -26,29 +28,50 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy
       - run: uv run actionlint # lints this repository's own workflows
+      - run: uv run zizmor --offline .github action.yml # security checks for them and for dependabot.yml
 
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - run: uv sync --locked
       # Gemini calls are mocked; no API key is needed. The coverage floor is set in pyproject.toml.
       - run: uv run pytest --cov --cov-report=term --cov-report=xml
-      - uses: actions/upload-artifact@v7
+      - run: uv run python eval/run_failures.py --check # rules only: no key, no network
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: coverage.xml
           retention-days: 7
 
+  # Runs this repository's own GitHub Action, rules only, on a synthetic log.
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./ # zizmor: ignore[self-repository] (actionlint 1.7.12 does not know the new "$/" form)
+        with:
+          log-file: tests/fixtures/logs/npm-eresolve.log
+      - run: grep -q "ERESOLVE" "$SUMMARY"
+        env:
+          SUMMARY: ${{ runner.temp }}/devops-copilot.md
+
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -56,7 +79,7 @@ jobs:
       - run: uv export --frozen --no-dev --no-emit-project --no-hashes -o audit-requirements.txt
       # The four ignored chromadb advisories affect the Chroma HTTP server and its auth providers. This app only
       # uses the embedded PersistentClient and never runs a Chroma server, and no patched release exists yet.
-      # Re-check when chromadb ships a fix (see CLAUDE.md, "Known issues").
+      # Re-check when chromadb ships a fix.
       # The four orjson 3.13.0 advisories (PYSEC-2026-4403..4406, no fixed release on 2026-12-14): orjson comes in
       # only through chromadb, which imports it only in its HTTP client and server modules, never used here.
       - run: >-
@@ -74,7 +97,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # New value each day, so the cached "apt-get upgrade" layer is rebuilt and picks up Debian security fixes.
       - run: echo "APT_REFRESH=$(date -u +%F)" >> "$GITHUB_ENV"

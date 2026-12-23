@@ -1,0 +1,172 @@
+{
+ "npm-eresolve": {
+  "step": "Run npm ci",
+  "evidence": "npm ERR! code ERESOLVE",
+  "exit_code": 1
+ },
+ "npm-lockfile-out-of-sync": {
+  "step": "Run npm ci",
+  "evidence": "`npm ci` can only install packages",
+  "exit_code": 1
+ },
+ "npm-missing-script": {
+  "step": "Run npm run test:ci",
+  "evidence": "Missing script: \"test:ci\"",
+  "exit_code": 1
+ },
+ "npm-auth": {
+  "step": "Run npm ci",
+  "evidence": "npm error code E401",
+  "exit_code": 1
+ },
+ "node-out-of-memory": {
+  "step": "Run npm run build",
+  "evidence": "JavaScript heap out of memory",
+  "exit_code": 134
+ },
+ "node-openssl-unsupported": {
+  "step": "Run npm run build",
+  "evidence": "digital envelope routines::unsupported",
+  "exit_code": 1
+ },
+ "python-module-not-found": {
+  "step": "Run pytest -q",
+  "evidence": "No module named 'requests'",
+  "exit_code": 2
+ },
+ "pip-no-matching-version": {
+  "step": "Run python -m pip install -r requirements.txt",
+  "evidence": "No matching distribution found for",
+  "exit_code": 1
+ },
+ "pip-conflict": {
+  "step": "Run python -m pip install -r requirements.txt",
+  "evidence": "these package versions have conflicting dependencies",
+  "exit_code": 1
+ },
+ "script-permission-denied": {
+  "step": "Run ./scripts/build.sh",
+  "evidence": "./scripts/build.sh: Permission denied",
+  "exit_code": 126
+ },
+ "command-not-found": {
+  "step": "Run poetry install",
+  "evidence": "poetry: command not found",
+  "exit_code": 127
+ },
+ "docker-copy-not-found": {
+  "step": "Run docker build -t app .",
+  "evidence": "\"/requirements.txt\": not found",
+  "exit_code": 1
+ },
+ "docker-image-not-found": {
+  "step": "Run docker pull node:99-alpine",
+  "evidence": "manifest for node:99-alpine not found",
+  "exit_code": 1
+ },
+ "docker-rate-limit": {
+  "step": "Run docker build -t app .",
+  "evidence": "toomanyrequests",
+  "exit_code": 1
+ },
+ "docker-daemon-unreachable": {
+  "step": "Run docker compose up -d",
+  "evidence": "Cannot connect to the Docker daemon",
+  "exit_code": 1
+ },
+ "docker-platform-mismatch": {
+  "step": "Run docker run --rm app:ci",
+  "evidence": "exec format error",
+  "exit_code": 1
+ },
+ "dockerfile-parse-error": {
+  "step": "Run docker build .",
+  "evidence": "dockerfile parse error on line 7",
+  "exit_code": 1
+ },
+ "docker-build-step-failed": {
+  "step": "Run docker build -t app .",
+  "evidence": "did not complete successfully: exit code: 2",
+  "exit_code": 1
+ },
+ "disk-full": {
+  "step": "Run docker build -t big .",
+  "evidence": "no space left on device",
+  "exit_code": 1
+ },
+ "out-of-memory-killed": {
+  "step": "Run make integration",
+  "evidence": "exit code 137",
+  "exit_code": 137
+ },
+ "k8s-image-pull": {
+  "step": "Run kubectl rollout status deploy/web --timeout=120s || kubectl describe pod -l app=web",
+  "evidence": "ImagePullBackOff",
+  "exit_code": 1
+ },
+ "k8s-crash-loop": {
+  "step": "Run kubectl get pods && kubectl rollout status deploy/api --timeout=60s",
+  "evidence": "CrashLoopBackOff",
+  "exit_code": 1
+ },
+ "actions-token-permission": {
+  "step": "Run actions/github-script@v8",
+  "evidence": "Resource not accessible by integration",
+  "exit_code": null
+ },
+ "git-push-denied": {
+  "step": "Run git push origin HEAD:main",
+  "evidence": "denied to github-actions[bot]",
+  "exit_code": 128
+ },
+ "action-not-found": {
+  "step": null,
+  "evidence": "Unable to resolve action",
+  "exit_code": null
+ },
+ "action-version-disabled": {
+  "step": null,
+  "evidence": "deprecated version of",
+  "exit_code": null
+ },
+ "artifact-not-found": {
+  "step": "Run actions/download-artifact@v7",
+  "evidence": "Artifact not found for name: dist",
+  "exit_code": null
+ },
+ "action-input-missing": {
+  "step": "Run actions/create-release@v1",
+  "evidence": "Input required and not supplied: token",
+  "exit_code": null
+ },
+ "oidc-permission": {
+  "step": "Run aws-actions/configure-aws-credentials@v5",
+  "evidence": "Credentials could not be loaded",
+  "exit_code": null
+ },
+ "job-timeout": {
+  "step": "Run npm test -- --watch",
+  "evidence": "has exceeded the maximum execution time",
+  "exit_code": null
+ },
+ "network-failure": {
+  "step": "Run curl -fsSL https://downloads.example.org/tool.tgz -o tool.tgz",
+  "evidence": "Could not resolve host",
+  "exit_code": 6
+ },
+ "port-in-use": {
+  "step": "Run npm start & npm run e2e",
+  "evidence": "EADDRINUSE",
+  "exit_code": 1
+ },
+ "typescript-errors": {
+  "step": "Run npx tsc --noEmit",
+  "evidence": "error TS2345",
+  "exit_code": 2
+ },
+ "tests-failed": {
+  "step": "Run pytest -q",
+  "evidence": "FAILED tests/test_cart.py::test_total",
+  "exit_code": 1
+ }
+}

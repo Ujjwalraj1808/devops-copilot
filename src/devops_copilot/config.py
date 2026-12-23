@@ -3,6 +3,8 @@
 import os
 from pathlib import Path
 
+from devops_copilot import netguard
+
 # Model IDs checked against ai.google.dev docs on 2026-10-18 (both listed there).
 CHAT_MODEL = os.environ.get("CHAT_MODEL") or "gemini-3.8-flash"
 # Tried in order when CHAT_MODEL answers 429/5xx (e.g. "high demand" 503). Comma-separated override: CHAT_FALLBACK_MODELS.
@@ -37,6 +39,9 @@ OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL") or "llama3.2:3b"
 OLLAMA_TIMEOUT_SECONDS = int(os.environ.get("OLLAMA_TIMEOUT_SECONDS") or 300)  # CPU-only laptops are slow
 # After a provider fails, try it last for this long (it is still tried if everything else fails too).
 PROVIDER_COOLDOWN_SECONDS = int(os.environ.get("PROVIDER_COOLDOWN_SECONDS") or 120)
+# All models and providers of one call together, until its first text arrives. Long enough for the slowest measured local
+# answer (Ollama on a CPU-only laptop: 166 s) after a failed Gemini attempt; without it the timeouts add up to 460 s.
+LLM_BUDGET_SECONDS = int(os.environ.get("LLM_BUDGET_SECONDS") or 240)
 # Per-request timeout for Gemini calls; a timeout counts like a 503 and moves on to the next fallback model.
 GEMINI_TIMEOUT_SECONDS = int(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 25)
 # SDK-level attempts per call. 1 = no hidden retries: an overloaded model hands over at once to the next Gemini model
@@ -52,10 +57,12 @@ SOURCES = ("github_actions", "docker", "aws")
 AWS_URLS_FILE = "urls.json"  # inside DOCS_DIR/aws: {"relative/path.md": "https://..."}
 
 STATIC_DIR = Path(__file__).parent / "static"
-RATE_LIMIT_PER_MINUTE = 20  # per client IP, on /chat and /analyze
+RATE_LIMIT_PER_MINUTE = 20  # per client IP, on /chat, /analyze and /upload
+# Reverse proxies (addresses or CIDR ranges) whose X-Forwarded-For / X-Forwarded-Proto headers are believed. Empty: none.
+TRUSTED_PROXIES = netguard.parse_networks(os.environ.get("TRUSTED_PROXIES") or "")
 DATA_DIR = Path(os.environ.get("DATA_DIR") or "data")
 CHROMA_DIR = DATA_DIR / "chroma"
-BM25_PATH = DATA_DIR / "bm25.pkl"
+BM25_PATH = DATA_DIR / "bm25.json"
 COLLECTION = "docs"
 
 # Below this best cosine similarity a query counts as "not found". Tuned on the eval questions against the real
@@ -77,3 +84,10 @@ MAX_FILE_CHARS = 60_000  # extracted text kept per file (longer files are trunca
 MAX_FILES_PER_MESSAGE = 3
 MAX_PDF_PAGES = 200
 MAX_MESSAGE_CHARS = 20_000
+
+# --- CI failure doctor ---
+MAX_LOG_CHARS = 1_000_000  # pasted log; larger ones can be uploaded as a file
+MAX_REMOTE_LOG_BYTES = 20 * 1024 * 1024  # log fetched from a GitHub Actions run
+GITHUB_FETCH_SECONDS = 30  # for all requests of one run together
+# A GITHUB_TOKEN may see private repositories, but whoever can open this app would then see their logs. Off by default.
+ALLOW_PRIVATE_REPOS = (os.environ.get("ALLOW_PRIVATE_REPOS") or "").lower() in ("1", "true", "yes")

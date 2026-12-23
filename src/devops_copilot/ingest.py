@@ -6,7 +6,6 @@ Usage: GEMINI_API_KEY=... python -m devops_copilot.ingest
 import hashlib
 import json
 import os
-import pickle
 import re
 import time
 from collections import Counter
@@ -15,9 +14,8 @@ from pathlib import Path, PurePosixPath
 import chromadb
 import yaml
 from chromadb.config import Settings
-from rank_bm25 import BM25Okapi
 
-from devops_copilot import clean, config
+from devops_copilot import clean, config, keyword_index
 
 FRONT_MATTER_RE = re.compile(r"\A---\n(.*?)\n---[ \t]*\n", re.DOTALL)
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -161,12 +159,22 @@ def load_chunks(docs_dir: Path) -> dict[str, dict]:
     return chunks
 
 
+def source_commits(docs_dir: Path) -> dict:
+    """Which commit of each documentation repository was fetched (written by fetch_docs.sh)."""
+    path = docs_dir / "_sources.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
 RETRY_DELAY_RE = re.compile(r"retry in (?:(\d+)h)?(?:(\d+)m)?([\d.]+)s", re.IGNORECASE)
 MAX_RETRY_WAIT_SECONDS = 120  # per-minute limits clear within this; a daily quota does not
 
 
 class EmbedQuotaError(RuntimeError):
     """The embedding API quota is exhausted for longer than is sensible to wait."""
+
+
+class MissingKeyError(RuntimeError):
+    """Chunks need embeddings, but there is no key."""
 
 
 def retry_delay_seconds(message: str) -> float | None:
@@ -211,7 +219,10 @@ def gemini_embed(chunks: list[dict]) -> list[list[float]]:
     from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise MissingKeyError(f"GEMINI_API_KEY is not set, but {len(chunks)} or more chunks need an embedding.")
+    client = genai.Client(api_key=key)
     # One Content per text: a plain list of strings would be merged into a single embedding.
     contents = [types.Content(parts=[types.Part(text=f"title: {c['title']} | text: {c['text']}")]) for c in chunks]
     response = embed_with_retry(lambda: client.models.embed_content(model=config.EMBEDDING_MODEL, contents=contents))
@@ -258,11 +269,9 @@ def ingest(docs_dir: Path, chroma_dir: Path, bm25_path: Path, embed) -> dict:
     # BM25 must cover exactly the chunks stored in Chroma, even after an interrupted run, so a partial index
     # stays usable and a re-run resumes where this one stopped.
     ids = sorted(embedded)
-    bm25 = BM25Okapi([tokenize(chunks[i]["text"]) for i in ids])
-    bm25_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = bm25_path.with_suffix(".tmp")
-    tmp.write_bytes(pickle.dumps({"ids": ids, "bm25": bm25}))
-    tmp.replace(bm25_path)
+    if ids:
+        info = {"expected": len(chunks), "docs": source_commits(docs_dir)}
+        keyword_index.save(bm25_path, keyword_index.build({i: tokenize(chunks[i]["text"]) for i in ids}, info))
     if failure is not None:
         raise failure
 
@@ -274,11 +283,22 @@ def ingest(docs_dir: Path, chroma_dir: Path, bm25_path: Path, embed) -> dict:
     }
 
 
-if __name__ == "__main__":
+def main() -> int:
+    """Exit code 1 when any chunk is missing, so a scheduled refresh cannot pass off a partial index as complete."""
     try:
         stats = ingest(config.DOCS_DIR, config.CHROMA_DIR, config.BM25_PATH, gemini_embed)
-    except EmbedQuotaError as e:
-        raise SystemExit(f"ERROR: {e}") from e
+    except (EmbedQuotaError, MissingKeyError) as e:
+        done = expected = 0
+        if config.BM25_PATH.exists():
+            index = keyword_index.load(config.BM25_PATH)
+            done, expected = len(index.ids), index.info.get("expected", 0)
+        print(f"ERROR: the index is INCOMPLETE ({done} of {expected or 'all'} chunks). {e}")
+        return 1
     for source, n in sorted(stats["per_source"].items()):
         print(f"{source}: {n} chunks")
     print(f"total: {stats['total']}  added: {stats['added']}  removed: {stats['removed']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

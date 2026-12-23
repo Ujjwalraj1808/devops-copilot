@@ -46,6 +46,14 @@ cp -r "$TMP/docker/content/manuals" "$DEST/docker/manuals"
 find "$DEST/docker/manuals" -maxdepth 1 -type f -delete  # cone mode also pulls parent-level pages
 cp "$TMP/docker/$DOCKERFILE_DIR/reference.md" "$DEST/docker/reference/dockerfile.md"
 
+# Which version of each repository was fetched; stored with the index and in the published bundle.
+cat > "$DEST/_sources.json" <<EOF
+{
+  "github/docs": "$(git -C "$TMP/github" rev-parse HEAD)",
+  "docker/docs": "$(git -C "$TMP/docker" rev-parse HEAD)"
+}
+EOF
+
 echo "Markdown files per source:"
 for s in github_actions docker; do
   echo "  $s: $(find "$DEST/$s" -name '*.md' | wc -l)"

@@ -1,5 +1,6 @@
 import json
 import logging
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -99,3 +100,33 @@ def test_describe_failure_explains_timeouts_and_network_errors(lib):
     mod = importlib.import_module(lib)
     assert "did not respond in time" in app.describe_failure(mod.ReadTimeout("t"))
     assert "network error" in app.describe_failure(mod.ConnectError("c"))
+
+
+@pytest.mark.parametrize(
+    ("index", "status"),
+    [
+        ({"state": "ready", "chunks": 5, "expected": 5}, "ready"),
+        ({"state": "partial", "chunks": 3, "expected": 5}, "degraded"),
+        ({"state": "missing", "chunks": 0, "expected": 0}, "degraded"),
+    ],
+)
+def test_ready_reports_the_docs_index(client, monkeypatch, index, status):
+    monkeypatch.setattr(FakeRetriever, "status", lambda self: index, raising=False)
+    r = client.get("/ready")
+    assert r.status_code == 200
+    assert r.json() == {"status": status, "database": "ok", "docs_index": index}
+
+
+def test_ready_is_503_when_the_database_is_broken(client, monkeypatch):
+    def broken():
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(FakeRetriever, "status", lambda self: {"state": "ready"}, raising=False)
+    monkeypatch.setattr(app_module.app.state.store, "ping", broken)
+    r = client.get("/ready")
+    assert r.status_code == 503 and r.json()["database"] == "error" and "disk" not in r.text
+
+
+def test_page_tells_the_user_when_the_index_is_missing(client):
+    page = client.get("/").text
+    assert "Docs index not built" in page and 'fetch("/ready")' in page

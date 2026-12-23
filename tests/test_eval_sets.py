@@ -1,0 +1,71 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT / "eval"))
+
+import run_docs
+import run_failures
+
+from devops_copilot import providers
+
+CASES = [json.loads(line) for line in run_failures.CASES.read_text(encoding="utf-8").splitlines()]
+
+
+def test_failure_cases_are_consistent():
+    assert len(CASES) >= 40 and len({c["id"] for c in CASES}) == len(CASES)
+    assert sum(c["set"] == "holdout" for c in CASES) >= 15
+    for case in CASES:
+        text = (ROOT / case["log"]).read_text(encoding="utf-8")
+        assert case["evidence"] is None or case["evidence"] in text
+        assert (case["evidence"] is None) == (case["cause"] is None)
+
+
+def test_failure_score():
+    case = {"step": "Run x", "evidence": "boom", "cause": [["lock"], ["old", "stale"]]}
+    result = {"status": "diagnosed", "failing_step": "Run x", "evidence": [{"text": "a boom"}], "title": "Stale lock"}
+    good = run_failures.score(case, {**result, "root_cause": ""})
+    assert good["step"] and good["evidence"] and good["correct"] and not good["wrong"]
+    assert run_failures.score(case, {**result, "title": "Lock", "root_cause": "?"})["wrong"]
+    silent = {**result, "status": "not_enough_evidence", "root_cause": ""}
+    assert run_failures.score(case, silent)["abstained"] and not run_failures.score(case, silent)["wrong"]
+    assert run_failures.score({**case, "cause": None}, silent)["quiet"]
+
+
+def test_failure_floor_reports_regressions(capsys, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["run_failures.py", "--set", "dev", "--check"])
+    rows = [{"set": "dev", "step": False, "evidence": False, "correct": False, "wrong": True}]
+    assert len(run_failures.below_floor(rows)) >= 3
+    monkeypatch.setattr(run_failures, "FLOOR", {"dev": {"correct": 34, "wrong": 0}})
+    assert run_failures.main() == 0
+    assert "no regression" in capsys.readouterr().out
+
+
+def test_docs_questions():
+    items = run_docs.questions()
+    hard = [q for q in items if not q["kind"].startswith("easy")]
+    assert len(hard) >= 60 and {q["kind"] for q in hard} == {"hinglish", "paraphrase", "near_miss", "injection"}
+    assert all(bool(q.get("expected_sources")) != bool(q.get("out_of_docs")) for q in items)
+    assert run_docs.rank(["a", "b"], ["b", "c"]) == 2 and run_docs.rank(["a"], ["b"]) is None
+
+
+def test_cited_sentences():
+    answer = "Use `timeout-minutes` [1]. It is 360 by default [1, 2].\n- No citation here.\n```yaml\na: [3]\n```"
+    assert [n for _, n in run_docs.cited_sentences(answer)] == [[1], [1, 2]]
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ('```json\n[{"sentence": 1, "supported": true}, {"sentence": 2, "supported": false}]\n```', (1, 2)),
+        ('[{"sentence": 1, "supported": true}]', None),
+        ("I think so", None),
+    ],
+)
+def test_judge(monkeypatch, reply, expected):
+    monkeypatch.setattr(providers, "generate", lambda *a: reply)
+    assert run_docs.judge("One [1]. Two [2].", [{"text": "a"}, {"text": "b"}]) == expected
+    assert run_docs.judge("Nothing cited.", [{"text": "a"}]) == (0, 0)

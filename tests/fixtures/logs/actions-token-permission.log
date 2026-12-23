@@ -1,0 +1,27 @@
+2026-12-01T10:00:00.0000000Z Current runner version: '2.335.0'
+2026-12-01T10:00:00.350000.0000001Z ##[group]Runner Image
+2026-12-01T10:00:00.700000.0000002Z Image: ubuntu-24.04
+2026-12-01T10:00:01.050000.0000003Z ##[endgroup]
+2026-12-01T10:00:01.400000.0000004Z ##[group]GITHUB_TOKEN Permissions
+2026-12-01T10:00:01.750000.0000005Z Contents: read
+2026-12-01T10:00:02.100000.0000006Z Metadata: read
+2026-12-01T10:00:02.450000.0000007Z ##[endgroup]
+2026-12-01T10:00:02.800000.0000008Z Secret source: Actions
+2026-12-01T10:00:03.150000.0000009Z Complete job name: build
+2026-12-01T10:00:03.500000.0000010Z ##[group]Run actions/checkout@v7
+2026-12-01T10:00:03.850000.0000011Z with:
+2026-12-01T10:00:04.200000.0000012Z   fetch-depth: 1
+2026-12-01T10:00:04.550000.0000013Z ##[endgroup]
+2026-12-01T10:00:04.900000.0000014Z Syncing repository: acme/app
+2026-12-01T10:00:05.250000.0000015Z HEAD is now at 1f3c9ab Update build
+2026-12-01T10:00:05.600000.0000016Z ##[group]Run actions/github-script@v8
+2026-12-01T10:00:05.950000.0000017Z actions/github-script@v8
+2026-12-01T10:00:06.300000.0000018Z shell: /usr/bin/bash -e {0}
+2026-12-01T10:00:06.650000.0000019Z ##[endgroup]
+2026-12-01T10:00:07.0000020Z RequestError [HttpError]: Resource not accessible by integration
+2026-12-01T10:00:07.350000.0000021Z     at /home/runner/work/_actions/actions/github-script/v8/dist/index.js:9537:21
+2026-12-01T10:00:07.700000.0000022Z   status: 403,
+2026-12-01T10:00:08.050000.0000023Z ##[error]Unhandled error: HttpError: Resource not accessible by integration
+2026-12-01T10:00:08.400000.0000024Z Post job cleanup.
+2026-12-01T10:00:08.750000.0000025Z [command]/usr/bin/git version
+2026-12-01T10:00:09.100000.0000026Z Cleaning up orphan processes

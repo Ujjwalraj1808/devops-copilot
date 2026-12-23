@@ -28,7 +28,7 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.util import load_yaml_guess_indent
 
-from devops_copilot.workflowtrim.rules import SETUP_ACTIONS, cancels, detect
+from devops_copilot.workflowtrim.rules import SETUP_ACTIONS, cancels, detect, uv_cache_on
 
 RETENTION_DAYS = 7
 CANCEL_PR_ONLY = "${{ github.event_name == 'pull_request' }}"
@@ -247,6 +247,7 @@ def s3(wf, repo, branch):
         if any(
             str(s.get("uses", "")).startswith("actions/cache")
             or (str(s.get("uses", "")).startswith(SETUP_ACTIONS) and (s.get("with") or {}).get("cache"))
+            or uv_cache_on(s)
             for s in steps
         ):
             continue

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from xml.etree import ElementTree
 
-from devops_copilot import config
+from devops_copilot import config, logtext, redact
 
 CODE_EXTENSIONS = {
     ".py": "python", ".js": "javascript", ".mjs": "javascript", ".ts": "typescript", ".tsx": "tsx", ".jsx": "jsx",
@@ -44,6 +44,7 @@ class Extracted:
     text: str
     chars: int  # characters in the extracted text before truncation
     truncated: bool
+    redacted: int = 0  # secrets removed from the text
 
 
 def sanitize_name(filename: str) -> str:
@@ -58,13 +59,13 @@ def supported_extensions() -> list[str]:
 
 
 def _decode(data: bytes) -> str:
-    if b"\x00" in data[:8192]:
-        raise FileError("This looks like a binary file; only text, code, PDF and DOCX files are supported.")
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # before the NUL check: UTF-16 text is full of NUL bytes
         try:
             return data.decode("utf-16")
         except UnicodeDecodeError:
             pass
+    if b"\x00" in data[:8192]:
+        raise FileError("This looks like a binary file; only text, code, PDF and DOCX files are supported.")
     return data.decode("utf-8-sig", errors="replace")
 
 
@@ -147,18 +148,22 @@ def extract(filename: str, data: bytes) -> Extracted:
     if not text:
         raise FileError("The file has no text content.")
     chars = len(text)
-    return Extracted(name, kind, language, text[: config.MAX_FILE_CHARS], chars, chars > config.MAX_FILE_CHARS)
+    is_log = suffix == ".log" or (kind == "text" and logtext.looks_like_log(text))
+    text, removed = redact.redact(text, yaml=language == "yaml")  # before it is stored
+    # The error is usually at the end of a log, so a long one is shortened in the middle instead of cut off.
+    kept = logtext.condense(text, config.MAX_FILE_CHARS) if is_log else text[: config.MAX_FILE_CHARS]
+    return Extracted(name, kind, language, kept, chars, chars > config.MAX_FILE_CHARS, sum(removed.values()))
 
 
 def render_for_prompt(files: list[dict]) -> str:
     """Attachments as a prompt section. Each file is delimited so the model can tell data from instructions."""
     blocks = []
     for f in files:
-        note = (
-            f" (truncated: only the first {len(f['text'])} of {f['chars']} characters are included)"
-            if f["truncated"]
-            else ""
-        )
+        note = ""
+        if f["truncated"]:
+            shortened = any(logtext.OMITTED_RE.match(line) for line in f["text"].split("\n"))
+            what = "omitted parts are marked" if shortened else f"only the first {len(f['text'])} are included"
+            note = f" (truncated from {f['chars']} characters: {what})"
         body = f["text"].replace("</attachment", "<\\/attachment")  # the file cannot close its own delimiter
         blocks.append(f'<attachment name="{f["name"]}" type="{f["kind"]}"{note}>\n{body}\n</attachment>')
     return "\n\n".join(blocks)

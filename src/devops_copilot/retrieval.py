@@ -1,10 +1,9 @@
 """Hybrid retrieval: vector search + BM25, merged with Reciprocal Rank Fusion."""
 
 import logging
-import pickle
 from pathlib import Path
 
-from devops_copilot import config, ingest
+from devops_copilot import config, ingest, keyword_index
 
 TOP_PER_METHOD = 10
 RRF_K = 60
@@ -26,12 +25,35 @@ class Retriever:
         self.collection = ingest.open_collection(chroma_dir)
         self.ids: list[str] = []
         self.bm25 = None
-        if bm25_path.exists():
-            saved = pickle.loads(bm25_path.read_bytes())  # written by ingest.py, never user-supplied
-            self.ids, self.bm25 = saved["ids"], saved["bm25"]
-        else:
+        self.expected = 0
+        index = self._keyword_index(bm25_path)
+        if index is None:
             # No index yet (fresh clone or new container): start anyway; docs questions fall back to web/general.
-            log.warning("no BM25 index at %s; run `python -m devops_copilot.ingest` to enable docs answers", bm25_path)
+            log.warning("no docs index; run `python -m devops_copilot.index_bundle download` to enable docs answers")
+        else:
+            self.ids, self.bm25 = index.ids, index.bm25
+            self.expected = int(index.info.get("expected") or len(index.ids))
+
+    def _keyword_index(self, path: Path) -> keyword_index.KeywordIndex | None:
+        """The saved index. When only the vectors exist (an install that still has the old pickle file) or the file is
+        damaged, rebuild it from the chunk texts in Chroma; the pickle itself is never read."""
+        if path.exists():
+            try:
+                return keyword_index.load(path)
+            except keyword_index.IndexFileError as e:
+                log.warning("%s; rebuilding it from the stored chunks", e)
+        if self.collection.count() == 0:
+            return None
+        got = self.collection.get(include=["documents"])
+        index = keyword_index.build({cid: ingest.tokenize(text) for cid, text in zip(got["ids"], got["documents"])})
+        keyword_index.save(path, index)
+        return index
+
+    def status(self) -> dict:
+        """For /ready and the UI: missing, partial (embedding stopped early) or ready."""
+        chunks = len(self.ids) if self.ready else 0
+        state = "missing" if not chunks else "partial" if chunks < self.expected else "ready"
+        return {"state": state, "chunks": chunks, "expected": self.expected}
 
     @property
     def ready(self) -> bool:
@@ -43,6 +65,16 @@ class Retriever:
         scores = self.bm25.get_scores(ingest.tokenize(query))
         order = sorted(range(len(scores)), key=lambda i: (-scores[i], self.ids[i]))
         return [self.ids[i] for i in order[:n] if scores[i] > 0]
+
+    def keyword_search(self, query: str, n: int) -> list[dict]:
+        """BM25 only, for when no embedding is available. There is no "not found" threshold, so use it with precise
+        queries."""
+        ids = self.bm25_top(query, n)
+        if not ids:
+            return []
+        got = self.collection.get(ids=ids, include=["documents", "metadatas"])
+        by_id = {cid: (doc, meta) for cid, doc, meta in zip(got["ids"], got["documents"], got["metadatas"])}
+        return [{"id": cid, "score": 0.0, "text": by_id[cid][0], **by_id[cid][1]} for cid in ids if cid in by_id]
 
     def vector_top(self, embedding: list[float], n: int) -> tuple[list[str], float]:
         """Top-n chunk ids by cosine similarity, plus the best similarity (1 - cosine distance)."""

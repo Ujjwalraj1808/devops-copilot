@@ -153,6 +153,30 @@
     .msg.user .bubble { max-width: 92%; }
     .conv .del { opacity: 1; }
   }
+  .diag h3 { margin: 0 0 6px; font-size: 17px; }
+  .diag .facts { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+  .diag h6 { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .diag .checks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .diag .check { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+  .diag .check.ok { background: var(--add); color: var(--add-ink); }
+  .diag .check.bad { background: var(--del); color: var(--del-ink); }
+  .diag .evidence { list-style: none; margin: 0; padding: 0; }
+  .diag .evidence button { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--code-bg); border-radius: 6px; padding: 5px 8px; margin: 3px 0; font: 12.5px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  .diag .evidence button:hover { border-color: var(--accent); }
+  .diag .evidence b { color: var(--accent); margin-right: 8px; }
+  .diag .log { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--code-bg); font: 12px/1.5 ui-monospace, Consolas, monospace; }
+  .diag .log div { display: flex; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
+  .diag .log div > i { flex: none; width: 60px; padding-right: 10px; text-align: right; color: var(--muted); font-style: normal; user-select: none; }
+  .diag .log .hit { background: var(--warn); color: var(--warn-ink); }
+  .diag .log .now { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .diag details { margin: 8px 0; }
+  .diag summary, #diagRow summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+  .diag .comment { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 5px 10px; font-size: 13px; }
+  #diagRow .fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  #diagRow textarea { width: 100%; }
+  #diagRow label.ai { font-size: 13px; color: var(--muted); }
+  .index-note { padding: 8px 16px; font-size: 13px; background: var(--warn); color: var(--warn-ink); border-bottom: 1px solid var(--warn-line); }
+  .index-note code { font-size: 12px; }
   @media (prefers-reduced-motion: reduce) { aside { transition: none; } }
 </style>
 </head>
@@ -164,7 +188,7 @@
   </div>
   <button type="button" class="new" id="new">＋ New chat</button>
   <nav id="list" aria-label="Saved conversations"></nav>
-  <div class="side-foot">Chats are saved on this server and deleted after 30 days.</div>
+  <div class="side-foot">Chats are saved on this server for this browser only (cookie) and deleted after 30 days.</div>
 </aside>
 
 <div class="main">
@@ -179,8 +203,11 @@
       <option value="code">Code &amp; debugging</option>
       <option value="general">General chat</option>
       <option value="workflow">Analyze workflow</option>
+      <option value="diagnose">Diagnose failure</option>
     </select>
   </div>
+
+  <div class="index-note" id="indexNote" role="status" hidden></div>
 
   <main id="scroller"><div id="chat" aria-live="polite" aria-label="Conversation"></div></main>
 
@@ -202,6 +229,20 @@
           <button type="submit" class="send" id="analyzeBtn">Analyze</button>
         </span>
       </div>
+      <div class="row" id="diagRow" hidden>
+        <button type="button" class="icon" id="attachLog" title="Upload a .log file" aria-label="Upload a log file">📎</button>
+        <input type="file" id="logPicker" hidden accept=".log,.txt">
+        <div class="fields">
+          <label class="sr" for="diag">Failed log or Actions run URL</label>
+          <textarea id="diag" rows="4" maxlength="1000000" placeholder="Paste a failed log, or a link like https://github.com/OWNER/REPO/actions/runs/123" spellcheck="false"></textarea>
+          <details><summary>Add the workflow file (allows a checked patch)</summary>
+            <label class="sr" for="diagYaml">Workflow YAML</label>
+            <textarea id="diagYaml" rows="5" maxlength="40000" placeholder=".github/workflows/ci.yml" spellcheck="false"></textarea>
+          </details>
+          <label class="ai"><input type="checkbox" id="diagAi" checked> Use AI (secrets are removed first)</label>
+        </div>
+        <button type="submit" class="send" id="diagBtn">Diagnose</button>
+      </div>
     </div>
     <div class="hint" id="hint">Enter to send · Shift+Enter for a new line · answers can be wrong - check the sources</div>
   </form>
@@ -214,13 +255,14 @@ const sendBtn = $("send"), scroller = $("scroller"), modeSel = $("mode"), picker
 
 const ROUTES = {
   docs: ["DevOps docs", "📚"], web: ["Web search", "🌐"], code: ["Code", "⌨"], files: ["Files", "📎"],
-  general: ["General", "💬"], workflow: ["Workflow", "⚙"],
+  general: ["General", "💬"], diagnose: ["Diagnosis", "🩺"], workflow: ["Workflow", "⚙"],
 };
 const CARDS = [
   ["DevOps docs", "How do I cache dependencies in GitHub Actions?"],
   ["Web search", "What is the latest stable version of Python?"],
   ["Code & debugging", "Why does `TypeError: 'NoneType' object is not subscriptable` happen in Python?"],
-  ["Workflow", "Switch to “Analyze workflow” and paste a workflow to check it with actionlint and WorkflowTrim."],
+  ["CI failure", "Switch to “Diagnose failure” and paste a failed log to get the root cause, the exact lines and a fix."],
+  ["Workflow", "Switch to “Analyze workflow” and paste a workflow to check it for errors, security problems and wasted minutes."],
 ];
 const EXAMPLE_WORKFLOW = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo hi\n";
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -343,7 +385,7 @@ function routeBadge(route, reason) {
 function renderSources(sources, citationOk, text, grounded) {
   let html = "";
   if (!citationOk) {
-    html += `<span class="badge">⚠ ${grounded === false ? "No web sources were found for this answer" : "Citations could not be verified"} - check it yourself</span>`;
+    html += `<span class="badge">⚠ ${grounded === false ? "No web sources were found for this answer" : "Citations are missing or point to no source"} - check it yourself</span>`;
   }
   const cited = citedNumbers(text);
   const shown = cited.size ? sources.filter(s => cited.has(s.n)) : sources;
@@ -357,14 +399,20 @@ function renderSources(sources, citationOk, text, grounded) {
 }
 
 function renderAnalysis(a) {
-  const issues = a.issues || [], smells = a.smells || [], findings = [...issues, ...smells];
+  const issues = a.issues || [], security = a.security || [], smells = a.smells || [], findings = [...issues, ...security, ...smells];
+  const missing = Object.entries(a.tools || {}).filter(([, state]) => state !== "ok").map(([name]) => name);
+  const pill = (n, what) => `<span class="pill ${n ? "bad" : "good"}">${n} ${what}</span>`;
   let html = `<div class="summary">` + (findings.length
-    ? `<span class="pill ${issues.length ? "bad" : "good"}">${issues.length} actionlint issue${issues.length === 1 ? "" : "s"}</span><span class="pill ${smells.length ? "bad" : "good"}">${smells.length} WorkflowTrim smell${smells.length === 1 ? "" : "s"}</span>`
+    ? `${pill(issues.length, issues.length === 1 ? "error" : "errors")}${pill(security.length, "security")}${pill(smells.length, "waste")}`
     : `<span class="pill good">No findings</span>`) + `</div>`;
-  if (findings.length) {
-    html += `<ul class="findings">` + findings.map(f =>
-      `<li><span class="tag">${escapeHtml(f.tool)}</span>${f.smell_id ? `<span class="tag">${escapeHtml(f.smell_id)}</span>` : ""}line ${escapeHtml(f.line)}: ${escapeHtml(f.message)}</li>`).join("") + `</ul>`;
+  for (const [name, group] of [["Errors", issues], ["Security", security], ["Waste", smells]]) {
+    if (!group.length) continue;
+    html += `<h5>${name}</h5><ul class="findings">` + group.map(f => {
+      const rule = f.rule || f.smell_id;
+      return `<li><span class="tag">${escapeHtml(f.tool)}</span>${f.severity ? `<span class="tag">${escapeHtml(f.severity)}</span>` : ""}${rule ? `<span class="tag">${escapeHtml(rule)}</span>` : ""}line ${escapeHtml(f.line)}: ${escapeHtml(f.message)}${f.url ? ` <a href="${safeUrl(f.url)}" target="_blank" rel="noopener noreferrer">details</a>` : ""}</li>`;
+    }).join("") + `</ul>`;
   }
+  if (missing.length) html += `<p class="note">⚠ Not checked, because the tool is not available on this server: ${escapeHtml(missing.join(", "))}.</p>`;
   if (a.diff) {
     html += `<div class="diff" role="region" aria-label="Proposed changes">` + a.diff.replace(/\n$/, "").split("\n").map(line => {
       const cls = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "";
@@ -376,7 +424,45 @@ function renderAnalysis(a) {
   return html;
 }
 
+const mark = (state, yes, no, unknown) => state === true ? `<span class="check ok">✓ ${yes}</span>` : state === false ? `<span class="check bad">✗ ${no}</span>` : unknown ? `<span class="check">${unknown}</span>` : "";
+
+function diffHtml(diff) {
+  return `<div class="diff" role="region" aria-label="Proposed changes">` + diff.replace(/\n$/, "").split("\n").map(line => {
+    const cls = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "";
+    return `<div class="${cls}">${escapeHtml(line)}</div>`;
+  }).join("") + `</div>`;
+}
+
+function renderDiagnosis(d) {
+  const facts = [], evidence = d.evidence || [], hits = new Set(evidence.map(e => e.line));
+  if (d.source && d.source.url) facts.push(`<a href="${safeUrl(d.source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.source.repo)}</a>`);
+  if (d.failing_step) facts.push(`Failing step: <code>${escapeHtml(d.failing_step)}</code>`);
+  if (d.exit_code !== null && d.exit_code !== undefined) facts.push(`Exit code ${escapeHtml(d.exit_code)}`);
+  facts.push(`Confidence: ${escapeHtml(d.confidence)}`, d.method === "rules" ? "Built-in rules" : d.method === "llm" ? "AI answer" : "Rules + AI");
+  let html = `<div class="diag"><h3>${escapeHtml(d.title)}</h3><div class="facts">${facts.join(" · ")}</div>`;
+  html += `<div>${render(d.root_cause, d.sources || [])}</div>`;
+  html += `<div class="checks">${evidence.length ? mark(d.checks.evidence, "Evidence is in the log", "Evidence not found") : ""}${mark(d.checks.citations, "Cited sources exist", "Cites a source that does not exist")}</div>`;
+  if (evidence.length) html += `<h6>Evidence (click to see it in the log)</h6><ul class="evidence">` + evidence.map(e => `<li><button type="button" data-line="${Number(e.line)}"><b>${Number(e.line)}</b>${escapeHtml(e.text)}</button></li>`).join("") + `</ul>`;
+  if (d.excerpt && d.excerpt.length) html += `<details class="excerpt"><summary>Log excerpt (${d.excerpt.length} lines)</summary><div class="log">` + d.excerpt.map(l => `<div data-n="${Number(l.line)}" class="${hits.has(l.line) ? "hit" : ""}"><i>${Number(l.line)}</i><span>${escapeHtml(l.text)}</span></div>`).join("") + `</div></details>`;
+  if (d.fix) html += `<h6>${d.status === "diagnosed" ? "Fix" : "Next step"}</h6><div>${render(d.fix, d.sources || [])}</div>`;
+  if (d.patch) {
+    const c = d.patch.checks;
+    html += `<h6>Suggested workflow change (AI suggestion)</h6><div class="checks">${mark(c.yaml, "YAML parses", "YAML does not parse")}${["actionlint", "zizmor", "workflowtrim"].map(t => mark(c[t], `${t}: nothing new`, `${t}: new findings`, `${t} did not run`)).join("")}</div>${diffHtml(d.patch.diff)}`;
+    const notes = [...c.new_issues.map(i => `${i.tool} line ${i.line}: ${i.message}`), ...d.patch.warnings.map(w => `Check this: it ${w}`)];
+    if (notes.length) html += `<ul class="findings">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ul>`;
+    html += `<details><summary>Complete changed workflow</summary>${codeBlock(d.patch.content.replace(/\n$/, ""), "yaml")}</details>`;
+  }
+  if (d.verify) html += `<h6>How to verify</h6><div>${render(d.verify, [])}</div>`;
+  const removed = Object.values(d.redacted || {}).reduce((a, b) => a + b, 0);
+  if (removed) html += `<p class="note">🔒 ${removed} secret${removed === 1 ? " was" : "s were"} removed before it was saved or sent to an AI.</p>`;
+  return html + `<button type="button" class="comment">Copy as GitHub comment</button></div>`;
+}
+
 function finalHtml(text, done, analysis) {
+  if (done && done.diagnosis) {
+    const d = done.diagnosis;
+    return renderDiagnosis(d) + (done.notice ? `<div class="notice">ℹ ${escapeHtml(done.notice)}</div>` : "") + renderSources(d.sources || [], true, "", undefined);
+  }
   const sources = (done && done.sources) || [];
   let html = "";
   if (analysis) html += renderAnalysis(analysis);
@@ -390,8 +476,9 @@ function addUser(text, fileNames) {
   const div = document.createElement("div");
   div.className = "msg user";
   const files = (fileNames || []).length ? `<div class="chips">${fileNames.map(n => `<span class="file">📎 ${escapeHtml(n)}</span>`).join("")}</div>` : "";
+  const failure = /^Diagnose this failure:\n(`{3,})log\n([\s\S]*)\n\1\s*$/.exec(text);
   const isWorkflow = /^Analyze this workflow:\n```/.test(text);
-  const body = isWorkflow ? codeBlock(text.replace(/^Analyze this workflow:\n```[a-z]*\n/, "").replace(/\n?```\s*$/, ""), "yaml") : textBlocks(text, []);
+  const body = failure ? `<p>Diagnose this failure:</p>` + codeBlock(failure[2], "log") : isWorkflow ? codeBlock(text.replace(/^Analyze this workflow:\n```[a-z]*\n/, "").replace(/\n?```\s*$/, ""), "yaml") : textBlocks(text, []);
   div.innerHTML = `<div class="bubble">${files}<div class="body">${body}</div></div>`;
   chat.appendChild(div);
   scrollDown();
@@ -511,6 +598,7 @@ async function uploadFile(file) {
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "upload failed");
     Object.assign(entry, {id: data.file_id, name: data.name, kind: data.kind, status: "ready"});
     if (data.truncated) entry.name += " (truncated)";
+    if (data.redacted) entry.name += ` (🔒 ${data.redacted} secret${data.redacted === 1 ? "" : "s"} removed)`;
   } catch (err) { Object.assign(entry, {status: "error", error: err.message}); }
   renderAttached();
 }
@@ -536,9 +624,9 @@ function httpErrorText(status, detail) {
   return String(detail || "Request failed");
 }
 
-async function stream(body, bot) {
+async function stream(body, bot, path) {
   controller = new AbortController();
-  const res = await fetch("/chat", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body), signal: controller.signal});
+  const res = await fetch(path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body), signal: controller.signal});
   if (!res.ok) {
     const err = await res.json().catch(() => ({detail: res.statusText}));
     bot.querySelector(".body").innerHTML = errorBox(httpErrorText(res.status, err.detail), ![400, 413, 422].includes(res.status));
@@ -573,15 +661,15 @@ function setBusy(on) {
   sendBtn.textContent = on ? "Stop" : "Send";
   sendBtn.classList.toggle("stop", on);
   sendBtn.type = on ? "button" : "submit";
-  $("analyzeBtn").disabled = on;
+  $("analyzeBtn").disabled = $("diagBtn").disabled = on;
 }
 
-async function run(body, label) {
+async function run(body, label, path = "/chat") {
   setBusy(true);
-  lastRequest = {body, label};
+  lastRequest = {body, label, path};
   const bot = addBot(typing(label));
   let stopped = false;
-  try { await stream(body, bot); }
+  try { await stream(body, bot, path); }
   catch (err) {
     if (err.name === "AbortError") { stopped = true; const t = bot.querySelector(".body"); t.insertAdjacentHTML("beforeend", `<p class="note">Stopped.</p>`); }
     else bot.querySelector(".body").innerHTML = errorBox("Network error: " + err.message, true);
@@ -593,7 +681,7 @@ async function run(body, label) {
     const active = $("list").querySelector(".active .open");
     if (active) $("title").textContent = active.textContent;
   }
-  (mode() === "workflow" ? yamlBox : messageBox).focus();
+  inputBox().focus();
   scrollDown();
 }
 
@@ -604,28 +692,39 @@ chat.addEventListener("click", e => {
     navigator.clipboard.writeText(t.parentElement.querySelector("code").textContent).then(done, () => { t.textContent = "Press Ctrl+C"; });
   } else if (t.classList.contains("copy-answer")) {
     navigator.clipboard.writeText(t.closest(".msg").dataset.text || "").then(() => { t.textContent = "Copied"; setTimeout(() => { t.textContent = "Copy answer"; }, 1500); });
+  } else if (t.classList.contains("comment")) {
+    const comment = t.closest(".msg").dataset.text || "";
+    navigator.clipboard.writeText(comment).then(() => { t.textContent = "Copied"; setTimeout(() => { t.textContent = "Copy as GitHub comment"; }, 1500); });
+  } else if (t.closest(".evidence button")) {
+    const card = t.closest(".diag"), line = card.querySelector(`.log [data-n="${t.closest("button").dataset.line}"]`);
+    if (!line) return;
+    card.querySelector(".excerpt").open = true;
+    card.querySelectorAll(".log .now").forEach(x => x.classList.remove("now"));
+    line.classList.add("now"); line.scrollIntoView({block: "center"});
   } else if (t.closest(".card")) {
     const text = t.closest(".card").dataset.text;
-    if (text.startsWith("Switch to")) { modeSel.value = "workflow"; applyMode(); } else { messageBox.value = text; autoGrow(); messageBox.focus(); }
+    if (text.startsWith("Switch to")) { modeSel.value = text.includes("Diagnose") ? "diagnose" : "workflow"; applyMode(); } else { messageBox.value = text; autoGrow(); messageBox.focus(); }
   } else if (t.classList.contains("retry") && lastRequest && !busy) {
     t.closest(".msg").remove();
-    run(lastRequest.body, lastRequest.label);
+    run(lastRequest.body, lastRequest.label, lastRequest.path);
   }
 });
 
 // ---------- Composer ----------
 function mode() { return modeSel.value; }
 function applyMode() {
-  const wf = mode() === "workflow";
-  $("chatRow").hidden = wf; $("yamlRow").hidden = !wf;
-  $("attached").hidden = wf;   // attachments are not sent with a workflow analysis
+  const m = mode(), special = m === "workflow" || m === "diagnose";
+  $("chatRow").hidden = special; $("yamlRow").hidden = m !== "workflow"; $("diagRow").hidden = m !== "diagnose";
+  $("attached").hidden = special;   // chat attachments are not sent in these modes
   showHint();
-  (wf ? yamlBox : messageBox).focus();
+  inputBox().focus();
 }
+function inputBox() { return {workflow: yamlBox, diagnose: $("diag")}[mode()] || messageBox; }
 function showHint(text) {
   const hint = $("hint");
   hint.classList.toggle("queued", Boolean(text));
-  hint.textContent = text || (mode() === "workflow" ? "Ctrl+Enter to analyze · checks run with actionlint and WorkflowTrim"
+  hint.textContent = text || (mode() === "diagnose" ? "Ctrl+Enter to diagnose · log, .log file or Actions run URL · remove private data you do not want on this server"
+    : mode() === "workflow" ? "Ctrl+Enter to analyze · checks run with actionlint, zizmor and WorkflowTrim"
     : "Enter to send · Shift+Enter for a new line · answers can be wrong - check the sources");
 }
 modeSel.addEventListener("change", applyMode);
@@ -644,12 +743,13 @@ sendBtn.addEventListener("click", () => { if (busy && controller) controller.abo
 form.addEventListener("submit", e => {
   e.preventDefault();
   if (busy) {  // previously ignored silently; now the message waits in the box and goes out when the answer ends
-    if ((mode() === "workflow" ? yamlBox : messageBox).value.trim()) {
+    if (inputBox().value.trim()) {
       queued = true;
       showHint("⏳ Queued: your message will be sent when the current answer finishes (or press Stop)");
     }
     return;
   }
+  if (mode() === "diagnose") { submitDiagnosis(); return; }
   const workflow = mode() === "workflow";
   const input = (workflow ? yamlBox : messageBox).value.trim();
   if (!input) { (workflow ? yamlBox : messageBox).focus(); return; }
@@ -662,19 +762,59 @@ form.addEventListener("submit", e => {
   // Attachments stay attached to the conversation (follow-up questions keep their context) until removed with ✕.
   attached = attached.filter(f => f.status === "ready");
   renderAttached();
-  const label = workflow ? "Running actionlint and WorkflowTrim…" : ready.length ? "Reading your files…" : mode() === "web" ? "Searching the web…" : "Thinking…";
+  const label = workflow ? "Running actionlint, zizmor and WorkflowTrim…" : ready.length ? "Reading your files…" : mode() === "web" ? "Searching the web…" : "Thinking…";
   run({session_id: conversationId, message, mode: workflow ? "auto" : mode(), file_ids: ready.map(f => f.id)}, label);
 });
+
+// ---------- Diagnose failure ----------
+const RUN_URL = /^https:\/\/github\.com\/\S+\/actions\/runs\/\d+\S*$/;
+function startDiagnosis(input, shown) {
+  const welcome = chat.querySelector(".welcome"); if (welcome) welcome.remove();
+  addUser(shown);
+  const workflow = $("diagYaml").value.trim();
+  const body = {session_id: conversationId, use_llm: $("diagAi").checked, ...input, ...(workflow ? {workflow} : {})};
+  run(body, input.url ? "Fetching the log from GitHub…" : "Reading the log…", "/diagnose");
+}
+function submitDiagnosis() {
+  const text = $("diag").value.trim();
+  if (!text) { $("diag").focus(); return; }
+  $("diag").value = "";
+  if (RUN_URL.test(text)) startDiagnosis({url: text}, "Diagnose this failure: " + text);
+  else startDiagnosis({text}, "Diagnose this failure:\n````log\n" + (text.length > 4000 ? "…\n" + text.slice(-4000) : text) + "\n````");
+}
+$("attachLog").addEventListener("click", () => $("logPicker").click());
+$("logPicker").addEventListener("change", async () => {
+  const file = $("logPicker").files[0]; $("logPicker").value = "";
+  if (!file || busy) return;
+  await uploadFile(file);
+  const entry = attached.pop(); renderAttached();   // used once, not attached to the chat
+  if (entry.status === "ready") startDiagnosis({file_id: entry.id}, "Diagnose this failure: " + entry.name);
+  else showHint("⚠ " + entry.name + ": " + entry.error);
+});
+$("diag").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
 
 messageBox.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
 yamlBox.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
 
+// ---------- Docs index status ----------
+async function showIndexStatus() {
+  const note = $("indexNote");
+  try {
+    const index = (await (await fetch("/ready")).json()).docs_index;
+    const command = "<code>python -m devops_copilot.index_bundle download</code>";
+    if (index.state === "missing") note.innerHTML = `Docs index not built: DevOps answers come from web search or general knowledge, without documentation citations. Run ${command} and restart.`;
+    else if (index.state === "partial") note.innerHTML = `Docs index incomplete: ${Number(index.chunks)} of ${Number(index.expected)} chunks. Some documentation answers may be missing.`;
+    note.hidden = index.state === "ready";
+  } catch { note.hidden = true; }
+}
+
 // ---------- Start ----------
 (async function init() {
-  showWelcome(); autoGrow();
+  showWelcome(); autoGrow(); showIndexStatus();
   await refreshList();
   const saved = $("list").querySelector(`.conv[data-id="${CSS.escape(conversationId)}"]`);
   if (saved) openConversation(conversationId);
+  else { conversationId = newId(); localStorage.setItem("dc_conversation", conversationId); }  // not ours (any more): its id would answer 404
 })();
 </script>
 </body>

@@ -73,12 +73,23 @@ def s2_no_concurrency_cancel(wf):
     return [("S2", "workflow", "superseded pull_request runs are not cancelled (no cancel-in-progress)")]
 
 
+def uv_cache_on(step):
+    """astral-sh/setup-uv caches by itself: `enable-cache: true`, `auto` or an expression (only `false` turns it off)."""
+    if not _uses(step, "astral-sh/setup-uv"):
+        return False
+    value = (step.get("with") or {}).get("enable-cache")
+    return value is not None and str(value).strip().lower() not in ("false", "")
+
+
 def s3_missing_cache(wf):
     out = []
     for job, cfg in _jobs(wf).items():
         steps = _steps(cfg)
         has_cache = any(
-            _uses(s, "actions/cache") or (_uses(s, SETUP_ACTIONS) and (s.get("with") or {}).get("cache")) for s in steps
+            _uses(s, "actions/cache")
+            or (_uses(s, SETUP_ACTIONS) and (s.get("with") or {}).get("cache"))
+            or uv_cache_on(s)
+            for s in steps
         )
         if has_cache:
             continue

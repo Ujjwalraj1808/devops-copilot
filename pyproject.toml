@@ -1,7 +1,7 @@
 [project]
 name = "devops-copilot"
 version = "2.0.0"
-description = "Docs-grounded DevOps assistant: hybrid RAG over GitHub Actions and Docker docs with verified citations, plus workflow analysis."
+description = "CI failure doctor for GitHub Actions: failing step, root cause with log lines, checked fixes; plus docs answers with citations."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -17,11 +17,26 @@ dependencies = [
     "ruamel.yaml==0.19.1",
     "rank-bm25==0.2.2",
     "uvicorn==0.56.0",
+    "zizmor==1.33.1",
+    "prometheus-client==0.27.0",
 ]
+
+[project.optional-dependencies]
+cli = [
+    "actionlint-py==1.7.12.25",
+]
+mcp = [
+    "mcp==2.4.0",
+]
+
+[project.scripts]
+devops-copilot = "devops_copilot.cli:main"
+devops-copilot-mcp = "devops_copilot.mcp_server:main"
 
 [dependency-groups]
 dev = [
     "actionlint-py==1.7.12.25",
+    "mcp==2.4.0",
     "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pytest==9.2.0",

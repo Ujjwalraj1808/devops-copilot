@@ -1,0 +1,21 @@
+2026-12-20T08:00:00.0000000Z Current runner version: '2.335.0'
+2026-12-20T08:00:00.410000.0000001Z ##[group]Runner Image
+2026-12-20T08:00:00.820000.0000002Z Image: ubuntu-24.04
+2026-12-20T08:00:01.230000.0000003Z ##[endgroup]
+2026-12-20T08:00:01.640000.0000004Z ##[group]GITHUB_TOKEN Permissions
+2026-12-20T08:00:02.050000.0000005Z Contents: read
+2026-12-20T08:00:02.460000.0000006Z ##[endgroup]
+2026-12-20T08:00:02.870000.0000007Z Complete job name: ci
+2026-12-20T08:00:03.280000.0000008Z ##[group]Run actions/checkout@v7
+2026-12-20T08:00:03.690000.0000009Z with:
+2026-12-20T08:00:04.100000.0000010Z   persist-credentials: false
+2026-12-20T08:00:04.510000.0000011Z ##[endgroup]
+2026-12-20T08:00:04.920000.0000012Z Syncing repository: acme/app
+2026-12-20T08:00:05.330000.0000013Z ##[group]Run git submodule update --init
+2026-12-20T08:00:05.740000.0000014Z git submodule update --init
+2026-12-20T08:00:06.150000.0000015Z shell: /usr/bin/bash -e {0}
+2026-12-20T08:00:06.560000.0000016Z ##[endgroup]
+2026-12-20T08:00:06.970000.0000017Z fatal: No url found for submodule path 'vendor/theme' in .gitmodules
+2026-12-20T08:00:07.380000.0000018Z ##[error]Process completed with exit code 128.
+2026-12-20T08:00:07.790000.0000019Z Post job cleanup.
+2026-12-20T08:00:08.200000.0000020Z Cleaning up orphan processes

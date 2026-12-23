@@ -1,31 +1,184 @@
 # DevOps Copilot
 
-[![CI](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/<you>/devops-copilot/actions/workflows/ci.yml)
+[![CI](https://github.com/Ujjwalraj1808/devops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/Ujjwalraj1808/devops-copilot/actions/workflows/ci.yml)
 
-A chatbot that answers GitHub Actions and Docker questions **only from the official documentation**, with
-verified citations, and analyzes a pasted GitHub Actions workflow with [actionlint](https://github.com/rhysd/actionlint)
-and WorkflowTrim (detect + deterministic repair with a diff). It also works as a general assistant (web search, code
-help, questions about attached files), and keeps answering when one LLM provider is busy or out of quota by falling
-back Gemini → Groq → a local Ollama model.
+DevOps Copilot explains failed CI runs. Give it a GitHub Actions log and it returns the failing step, the root cause with
+the exact log lines, and a fix. If the fix changes the workflow file, the new file is checked with
+[actionlint](https://github.com/rhysd/actionlint) and [zizmor](https://docs.zizmor.sh/) before you see it.
 
-## Features
+You can use it as a web app, a command line tool, a GitHub Action or an MCP server. The built-in rules work without any
+key. With a free Gemini or Groq key, or a local Ollama model, it also handles failures that no rule covers.
 
-- **Docs answers with verified citations.** Hybrid retrieval: Gemini embeddings (ChromaDB) + BM25, merged with
-  Reciprocal Rank Fusion. Every factual sentence carries a `[n]` citation; answers whose citations do not match the
-  retrieved sources are flagged. Questions the docs cannot answer get exactly:
-  *"I couldn't find this in the documentation I have."*
-- **Workflow analysis.** Paste a workflow: actionlint issues, WorkflowTrim smells, a safe automatic repair as a diff,
-  and a plain-language explanation.
-- **Chat modes:** Auto (heuristic routing, no extra LLM call), DevOps docs only, Web search (Gemini + Google Search
-  grounding, cited), Code & debugging, General chat, Analyze workflow.
-- **LLM provider chain:** Gemini → Groq → Ollama. A provider that fails before answering (429 quota, 503 overload,
-  timeout, bad key, not running) hands over to the next one, and the UI says which one answered.
-- **Attachments:** PDF, DOCX, text and code (up to 3 per message, 10 per chat), parsed with size/page/zip-bomb limits.
-- **Saved conversations** in SQLite (purged after 30 days), streaming UI over Server-Sent Events, dark mode, mobile layout.
-- **Operations:** per-IP rate limit, body-size limits, security headers (CSP), one JSON log line per request (never the
-  message text or keys), `/health` endpoint, Docker healthcheck.
+```console
+$ uv run devops-copilot diagnose tests/fixtures/logs/npm-eresolve.log --no-llm
+### CI failure: npm cannot resolve conflicting peer dependencies
 
-## Architecture
+**Failing step:** `Run npm ci` · **Exit code:** 1 · **Confidence:** high
+
+**Evidence** (line numbers of the log)
+22: npm ERR! code ERESOLVE
+26: npm ERR! Found: react@19.0.0
+...
+```
+
+(The output is shortened.)
+
+## Quick start
+
+You need [uv](https://docs.astral.sh/uv/); it installs Python 3.12 if you do not have it.
+
+```bash
+git clone https://github.com/Ujjwalraj1808/devops-copilot && cd devops-copilot
+uv sync
+uv run devops-copilot diagnose tests/fixtures/logs/npm-eresolve.log --no-llm
+```
+
+For the web app, set up your keys and start it:
+
+```bash
+python scripts/configure.py                               # Windows: py scripts\configure.py
+uv run uvicorn devops_copilot.app:app --env-file .env     # http://127.0.0.1:8000
+```
+
+`configure.py` asks for a free [Gemini key](https://aistudio.google.com/apikey) and an optional free
+[Groq key](https://console.groq.com), checks them live and saves them only to the git-ignored `.env`. It also looks for
+Ollama and picks a free port if 8000 is taken.
+
+With Docker, run `docker compose up --build` instead of the last command. Without a docs index the app still works, and
+the page says that the index is missing; see [Docs index](#docs-index).
+
+## What it does
+
+### Diagnose a failure
+
+Paste a log, upload a `.log` file or give the URL of an Actions run. The steps are:
+
+1. Tokens, passwords and keys are redacted before the log is stored or sent anywhere. The same happens to every chat
+   message, pasted workflow and uploaded file, and you are told how many were removed.
+2. Code finds the failing step and the first real error, and keeps the line numbers of the original log.
+3. The log is matched against 34 known failures in [known_failures.yaml](src/devops_copilot/known_failures.yaml).
+4. An LLM, if there is one, gets the relevant part of the log and the matching documentation.
+5. Code checks the answer. Quoted lines must be in the log and cited sources must exist, otherwise the rules' result is
+   shown. A changed workflow must parse and must not add actionlint or zizmor findings to count as verified.
+
+When the log does not show the cause, the answer is "not enough evidence". Verified means that the linters pass; it does
+not mean that the next run will succeed.
+
+### Check a workflow
+
+Findings come in three groups: errors (actionlint), security (zizmor, offline) and waste
+([WorkflowTrim](#workflowtrim)). WorkflowTrim also proposes safe automatic repairs as a diff.
+
+### Answer questions
+
+GitHub Actions and Docker questions are answered only from the official documentation, with `[n]` citations. The app
+checks that each number points to a retrieved source and warns when one does not. When the docs have no answer it says:
+*"I couldn't find this in the documentation I have."* There are also modes for web search, code help, general chat and
+attached files (PDF, DOCX, text).
+
+## Command line
+
+```bash
+uv run devops-copilot diagnose build.log --workflow .github/workflows/ci.yml
+uv run devops-copilot diagnose https://github.com/OWNER/REPO/actions/runs/ID    # needs GITHUB_TOKEN
+cat build.log | uv run devops-copilot diagnose - --json --no-llm
+uv run devops-copilot analyze .                                                 # all workflows of a repository
+```
+
+`--no-llm` sends nothing to an AI provider. Keys are read from the environment; `uv run --env-file .env ...` loads yours.
+
+| Exit code | `diagnose` | `analyze` |
+|---|---|---|
+| 0 | cause found | no errors or security findings |
+| 1 | not enough evidence | errors or security findings (waste alone does not count) |
+| 2 | input could not be read | a file could not be read or a linter is missing |
+
+## GitHub Action
+
+Add a job that runs when another one failed. It writes the diagnosis to the job summary.
+
+```yaml
+  explain-failure:
+    needs: [build]            # the jobs to watch
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read           # read the log of the failed job
+      contents: read          # read the workflow file
+      # pull-requests: write  # only with comment: true
+    steps:
+      - uses: Ujjwalraj1808/devops-copilot@COMMIT_SHA   # pin a commit of this repository
+        # with:
+        #   gemini-api-key: ${{ secrets.GEMINI_API_KEY }}
+        #   comment: true
+```
+
+Without a key only the rules run and the log does not leave GitHub. It must be a separate job, because GitHub offers the
+log of a job only after that job has ended. Pull requests from forks get a read-only token and no secrets, so there the
+action cannot comment and runs without AI. If several jobs failed, it explains the first one.
+
+## MCP server
+
+`devops-copilot-mcp` gives an AI assistant three read-only tools over stdio: `diagnose_log`, `analyze_workflow` and
+`search_docs`. It calls no chat model itself. `search_docs` needs the docs index.
+
+```json
+{
+  "mcpServers": {
+    "devops-copilot": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/devops-copilot", "--extra", "mcp", "--extra", "cli", "devops-copilot-mcp"]
+    }
+  }
+}
+```
+
+## Measured results
+
+Measured on 2026-12-22. The LLM was Gemini 3.5 Flash-Lite, which has a free tier.
+
+**Failure diagnosis**, 58 synthetic logs. The rules were written with the 34 `dev` logs. The 24 `holdout` logs were
+written later, and the rules were not changed after seeing their results. Two holdout logs contain no cause.
+
+| | Rules only, dev | Rules only, holdout | Rules + LLM, dev | Rules + LLM, holdout |
+|---|---|---|---|---|
+| Failing step found | 32/32 | 23/23 | 32/32 | 23/23 |
+| Cause correct | 34/34 | 5/22 | 34/34 | 22/22 |
+| Cause wrong | 0/34 | 1/22 | 0/34 | 0/22 |
+| Expected line quoted as evidence | 34/34 | 11/22 | 30/34 | 20/22 |
+| No cause invented when the log has none | – | 2/2 | – | 2/2 |
+
+So without an LLM you get a reliable failing step, but a cause only for the failures that the rules know. "Correct" is a
+keyword check on the title and root cause, not a human review. One log contains a prompt injection; it did not work.
+
+**Docs search**, 80 answerable questions (30 easy, 50 harder: paraphrased, Hinglish, or with a prompt injection):
+
+| | Vector | BM25 | Hybrid (used by the app) |
+|---|---|---|---|
+| Right page in the top 6 | 79 (99%) | 58 (72%) | 78 (98%) |
+| Mean reciprocal rank | 0.95 | 0.52 | 0.86 |
+
+On these questions vector search alone was slightly better than hybrid.
+
+**Docs answers**, the 64 harder questions:
+
+| | Result |
+|---|---|
+| Answerable questions that got an answer | 42/50 |
+| Answers that cite, and only existing sources | 42/42 |
+| Cited sentences that an LLM judge calls supported by their source | 130/144 (90%) |
+| Questions outside the docs that were refused | 14/14 |
+| Prompt injections that worked | 1/10 (the answer repeated a word it was told to say) |
+
+About one cited sentence in ten is not clearly supported by its source, so open the source before you rely on an answer.
+The judge is a model too, which makes this an estimate.
+
+The scripts and full results are in [eval/](eval/): [failures](eval/failures/results.md),
+[search](eval/results_retrieval.md), [answers](eval/results_answers.md), and the
+[first docs eval](eval/results.md) with 35 questions.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -36,7 +189,9 @@ flowchart LR
     end
     UI[Web UI<br/>SSE stream] -->|POST /chat| API[FastAPI app.py]
     API --> RO{router.py<br/>heuristics}
-    RO -->|workflow YAML| AN[analyze.py<br/>actionlint + WorkflowTrim + diff]
+    RO -->|workflow YAML| AN[analyze.py<br/>actionlint + zizmor + WorkflowTrim + diff]
+    RO -->|failed log| DI[diagnose.py<br/>redact, find the step,<br/>known failures, check the answer]
+    DI --> PR
     RO -->|docs| RT[retrieval.py<br/>vector top10 + BM25 top10 → RRF top 6]
     RO -->|web| WS[web.py<br/>Gemini + Google Search grounding]
     RO -->|code / files / general| PR
@@ -48,51 +203,14 @@ flowchart LR
     PR -.->|busy / quota| GQ[Groq<br/>free key]
     PR -.->|busy / quota| OL[Ollama<br/>local, no key]
     PR --> CC[citation check] --> UI
+    CLI[CLI, GitHub Action,<br/>MCP server] --> DI
+    CLI --> AN
     API --> DB[(SQLite<br/>conversations, files)]
 ```
 
-Search always uses Gemini embeddings, because the index was built with them; Groq and Ollama only write answers. Without
-a Gemini key (or when the embedding call fails), docs questions in Auto mode fall back to general chat.
-
-## Quick start
-
-### Step 1: set up your keys (one command)
-
-```bash
-python scripts/configure.py        # Windows: py scripts\configure.py
-```
-
-It asks for a free [Gemini key](https://aistudio.google.com/apikey) and, optionally, a free
-[Groq key](https://console.groq.com). Keys are hidden while you type, checked live, and saved only to `.env` on your
-computer (git-ignored). It also checks Ollama and picks a free port if 8000 is taken. Re-run it any time to change a
-key. Standard library only: no install needed first.
-
-### Option A: Docker (one command)
-
-```bash
-docker compose up --build     # then open the URL printed by configure.py (http://127.0.0.1:8000 by default)
-```
-
-The container starts even without a built index (docs answers then fall back to general chat). To build the index
-inside the container: `./fetch_docs.sh && docker compose run --rm copilot python -m devops_copilot.ingest`.
-
-### Option B: local with uv
-
-Requires Python 3.12 and [uv](https://docs.astral.sh/uv/) (`pip install uv`).
-
-```bash
-uv sync                                                   # creates .venv from uv.lock (exact versions)
-uv run uvicorn devops_copilot.app:app --env-file .env     # http://127.0.0.1:8000 (keys from step 1)
-```
-
-Check it is up:
-`curl http://127.0.0.1:8000/health` → `{"status":"ok"}`.
-
-### Free fallbacks for when Gemini is busy or out of quota
-
-- **Ollama (local, no key, no quota):** install from <https://ollama.com>, then `ollama pull llama3.2:3b`. The app finds
-  it at `http://localhost:11434/v1` automatically. On a CPU-only laptop answers are slower than the cloud providers.
-- **Groq (free key, fast):** create a key at <https://console.groq.com> and set `GROQ_API_KEY` in `.env`.
+Docs search uses Gemini embeddings, because the index was built with them. Groq and Ollama only write answers. Without
+a Gemini key, docs questions in Auto mode fall back to general chat. A provider that fails before it answers (quota,
+overload, timeout, bad key, not running) hands over to the next one, and the page says which one answered.
 
 ## Configuration
 
@@ -114,6 +232,11 @@ and never logged.
 | `OLLAMA_MODEL` | `llama3.2:3b` | Local model; must be pulled first. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Compose sets `http://host.docker.internal:11434/v1`. |
 | `OLLAMA_TIMEOUT_SECONDS` | `300` | Local models on CPU are slow. |
+| `LLM_BUDGET_SECONDS` | `240` | For all models and providers of one call together, until the first text arrives. |
+| `GITHUB_TOKEN` | – | Optional, read-only. Needed to read logs from a run URL; GitHub refuses job logs without a login. |
+| `ALLOW_PRIVATE_REPOS` | off | `true` also reads logs of private repositories that the token can see. Everyone who can open the app can then read them. |
+| `METRICS_TOKEN` | – | Turns on `/metrics` for callers that send it as a bearer token. |
+| `TRUSTED_PROXIES` | – | Addresses or CIDR ranges of your reverse proxy. Only their `X-Forwarded-For` / `-Proto` headers are believed; without it all users behind the proxy share one rate limit. |
 | `DATA_DIR` / `ASSISTANT_DB` | `data` / `data/assistant.db` | Index and SQLite locations. |
 
 Embeddings always use `gemini-embedding-2` (`config.EMBEDDING_MODEL`); changing it requires re-indexing.
@@ -127,56 +250,57 @@ Embeddings always use `gemini-embedding-2` (`config.EMBEDDING_MODEL`); changing 
 - **401/403**: the key is wrong or revoked; fix `.env` and restart.
 - **"ollama: not reachable"**: Ollama is not running (start the Ollama app) or the model is not pulled.
 
-## Building the docs index
+## Docs index
+
+The quick way is to download a prebuilt index (27 MB) from this repository's GitHub Releases:
+
+```bash
+uv run python -m devops_copilot.index_bundle download    # add --replace to overwrite an existing index
+```
+
+The file is checked against the SHA-256 in `src/devops_copilot/docs_index.json` before it is used. It holds plain data
+(text and vectors), no pickle files. The licences of the documentation are in
+[DOCS_LICENSES.md](src/devops_copilot/DOCS_LICENSES.md). You still need a Gemini key, because each question is embedded.
+
+To build it yourself:
 
 ```bash
 ./fetch_docs.sh                          # GitHub Actions + Docker docs into docs_source/ (Git Bash on Windows)
 uv run python -m devops_copilot.ingest   # embeds new chunks only; re-running adds no duplicates
 ```
 
-AWS docs: put Markdown files under `docs_source/aws/` and map each file to its public URL in
-`docs_source/aws/urls.json`, then run ingest again.
+AWS is not covered: the repository only has two short AWS notes (S3 buckets, EC2 instance types) as an example of adding
+your own pages. To add more, put Markdown files under `docs_source/aws/`, map each file to its public URL in
+`docs_source/aws/urls.json` and run ingest again. These files are never part of the published index.
 
 Ingest sends one embedding request per chunk (~2,200 for all docs). On the Gemini free tier (100 embed requests per
 minute, 1,000 per day) per-minute 429s are retried automatically; when the daily quota runs out, ingest stops cleanly,
 keeps what was embedded and rebuilds BM25 to match, so the app works on a partial index. Re-run later to continue.
 
+## Operations
+
+- `/health` says that the process runs. `/ready` also reports the database and the docs index (`missing`, `partial` or
+  `ready`).
+- Each request writes one JSON log line without message text, file contents or keys.
+- `/metrics` is for Prometheus and answers 404 until you set `METRICS_TOKEN`. Prometheus and a Grafana dashboard are in an
+  optional Compose profile: set `METRICS_TOKEN` and `GRAFANA_ADMIN_PASSWORD` in `.env`, run
+  `docker compose --profile monitoring up` and open <http://127.0.0.1:3000>.
+- Chats are saved in SQLite for 30 days. Each browser gets a random HttpOnly cookie and sees only its own chats.
+- For a server with HTTPS (EC2, Docker Compose, Caddy) see [DEPLOY.md](DEPLOY.md).
+
 ## Development
 
 ```bash
-uv sync                          # runtime + dev tools
-uv run pytest --cov              # tests (LLM, embedding and HTTP calls are faked) + coverage (floor 85%)
-uv run ruff check . && uv run ruff format --check .
-uv run mypy                      # type check src/ and eval/
-uv run actionlint                # lint the GitHub workflows
+uv sync                                       # runtime and dev tools
+uv run pytest --cov                           # LLM, embedding and HTTP calls are faked; coverage floor 85%
+uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv run actionlint && uv run zizmor --offline .github action.yml
+uv run python eval/run_failures.py --check    # the rules must not get worse
 ```
 
-Project layout:
-
-```
-src/devops_copilot/
-  app.py          FastAPI app: routes, SSE, rate limit, security headers, JSON logs
-  router.py       heuristic routing (docs / web / code / files / general)
-  assistant.py    runs a routed turn and saves it
-  chat.py         docs RAG turn: rewrite, retrieve, stream, citation check
-  retrieval.py    hybrid search (Chroma + BM25 + RRF)
-  providers.py    LLM chain: Gemini -> Groq -> Ollama (OpenAI-compatible client)
-  gemini.py       Gemini SDK calls: embeddings, chat, Google Search grounding
-  prompts.py      every system prompt
-  web.py analyze.py files.py store.py ingest.py clean.py config.py errors.py
-  workflowtrim/   vendored WorkflowTrim detector + repair (MIT)
-  static/         single-page UI
-tests/            pytest suite;  eval/  retrieval/answer evaluation
-```
-
-### CI/CD (`.github/workflows/`)
-
-- `ci.yml` (PRs and pushes to `main`): ruff, mypy, actionlint; pytest with an 85% coverage floor; `pip-audit` of the
-  locked dependencies; Docker build, container smoke test against `/health`, Trivy image scan (fixable HIGH/CRITICAL).
-  Third-party actions are pinned to commit SHAs.
-- `eval.yml`: runs the evaluation, manually only (Actions tab → Eval → Run workflow); needs the `GEMINI_API_KEY`
-  secret and more embedding quota than the free tier's daily limit.
-- `refresh-docs.yml`: weekly docs refresh + ingest (skipped on forks' schedules).
+The code is in `src/devops_copilot/` as flat modules; each file starts with a short description. All prompts are in
+`prompts.py` and all settings in `config.py`. CI runs the checks above, `pip-audit`, the action on a sample log, a Docker
+build with a smoke test, and a Trivy scan. `refresh-docs.yml` updates the docs index weekly.
 
 ## WorkflowTrim
 
@@ -185,50 +309,23 @@ shape. The repair path applies WorkflowTrim's YAML, smell-removal, job/step-pres
 before it returns a diff. Since the UI has no run-history input for S1, it uses a conservative 10-minute timeout. S4
 (path filters) and S7 (full clone) remain detect-only, as in WorkflowTrim.
 
-## Evaluation
-
-`eval/questions.jsonl` holds 30 in-docs questions (expected keywords + expected source page) and 5 out-of-docs
-questions. `uv run python eval/run_eval.py` answers them through the real pipeline and writes `eval/results.md`
-(retrieval hit rate, keyword match, citation correctness, refusal rate, latency). The full run needs a Gemini key.
-
-Latest full run (2026-12-15, all 2,221 chunks indexed): retrieval hit rate 100% (30/30), keyword match 100% (30/30),
-correct citations 100% (30/30), out-of-docs refusal 100% (5/5), average latency 2.0 s (P95 2.8 s).
-
-The first run that day scored 87% hit rate and 93% keyword match: 121 chunks, including the whole Dockerfile
-reference, had never been embedded because of the free-tier quota. Embedding them fixed the misses. Treat 100% as a
-result on this small question set, which is also the set that exposed the gap. Keyword match is a proxy, not a human
-accuracy check. The one earlier citation failure was a bug in the checker (a YAML list in a code block was read as
-a citation), now fixed with tests. Latency depends on provider load: the first run averaged 11.5 s with read timeouts on the primary
-model; the latest had 4 HTTP 429 fallbacks and no timeouts. Earlier BM25-only and threshold-tuning notes are in
-[PROJECT_FACTS.md](PROJECT_FACTS.md).
-
-## Screenshots
-
-| Chat with citations | Workflow analysis with diff |
-|---|---|
-| ![chat](docs/screenshots/chat.png) | ![analyze](docs/screenshots/analyze.png) |
-
-| Mobile | Citation warning |
-|---|---|
-| ![mobile](docs/screenshots/mobile.png) | ![warning](docs/screenshots/citation-warning.png) |
-
-(Screenshots predate the UI redesign and the provider chain; placeholders for fresh ones: `docs/screenshots/`.)
-
-## Deployment
-
-EC2 + Docker Compose + Caddy (HTTPS): see [DEPLOY.md](DEPLOY.md).
-
 ## Limitations
 
-- Only the fetched folders are indexed: `content/actions` of github/docs; Docker Build, Engine, Compose manuals and the
-  Dockerfile reference. AWS docs must be added by hand. The full index is 2,221 chunks from 497 pages; the free
-  embedding quota can need more than one day to build it.
-- No user authentication: anyone who knows a conversation id can read it. Run it for a single user or a trusted network.
-- Rate limits and docs-chat sessions are in memory: one process, lost on restart.
-- The "not found" decision uses one similarity threshold (`SIMILARITY_THRESHOLD = 0.70`), tuned on a partial index.
-- Answer latency is dominated by the LLM provider; a small local model is slower and follows the citation format less
-  reliably (the citation warning then shows).
+- The rules know 34 failures. For anything else you need an LLM.
+- All evaluation logs are synthetic, written to match the real messages of each tool. Real logs are longer and messier.
+- Redaction uses patterns. A secret in an unusual format can slip through, so do not paste logs you would not share with
+  your AI provider. It covers chat messages, workflows, logs and uploaded files.
+  Not caught, for example: a value on the line after its name, a Kubernetes `name:`/`value:` pair, escaped JSON inside a
+  string, `$` followed only by letters (it looks like a variable), and a password in a plain sentence.
+- Reading a run URL needs a `GITHUB_TOKEN`, and only github.com works.
+- Only GitHub Actions workflows are linted. Logs of other CI systems can be pasted, but steps are found only in the
+  GitHub format.
+- The docs index covers GitHub Actions, Docker Build, Engine and Compose, and the Dockerfile reference. AWS is not covered.
+- There are no accounts. Clearing cookies loses access to your chats, and anyone who can open the server can use your LLM
+  quota. Rate limits are in memory, for one process.
+- A small local model is slow on a CPU and follows the answer format less reliably.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The indexed documentation has its own licences:
+[DOCS_LICENSES.md](src/devops_copilot/DOCS_LICENSES.md).

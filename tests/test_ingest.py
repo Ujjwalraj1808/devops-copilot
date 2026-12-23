@@ -1,11 +1,10 @@
 import itertools
 import json
-import pickle
 from types import SimpleNamespace
 
 import pytest
 
-from devops_copilot import config, ingest
+from devops_copilot import config, ingest, keyword_index
 
 SAMPLE = {
     "github_actions/index.md": "---\ntitle: GitHub Actions documentation\n---\nAutomate your workflows.\n",
@@ -45,7 +44,7 @@ class FakeEmbed:
 def paths(tmp_path):
     docs = tmp_path / "docs_source"
     write_sample(docs)
-    return docs, tmp_path / "chroma", tmp_path / "bm25.pkl"
+    return docs, tmp_path / "chroma", tmp_path / "bm25.json"
 
 
 def test_ingest_twice_gives_same_count(paths):
@@ -72,7 +71,7 @@ def test_deleted_file_removes_its_chunks(paths):
     titles = {m["title"] for m in collection.get(include=["metadatas"])["metadatas"]}
     assert stats["removed"] == 1
     assert "Dockerfile reference" not in titles
-    assert len(pickle.loads(bm25.read_bytes())["ids"]) == stats["total"]
+    assert len(keyword_index.load(bm25).ids) == stats["total"]
 
 
 def test_edited_file_replaces_old_chunk(paths):
@@ -102,10 +101,10 @@ def test_metadata_and_bm25_index_saved(paths):
     assert "## jobs.<job_id>.timeout-minutes" in text and "## jobs.<job_id>.runs-on" in text
     assert "# not a heading" in text
 
-    saved = pickle.loads(bm25.read_bytes())
-    assert sorted(saved["ids"]) == sorted(got["ids"])
-    scores = saved["bm25"].get_scores(ingest.tokenize("timeout-minutes"))
-    best = saved["ids"][max(range(len(scores)), key=scores.__getitem__)]
+    saved = keyword_index.load(bm25)
+    assert sorted(saved.ids) == sorted(got["ids"])
+    scores = saved.bm25.get_scores(ingest.tokenize("timeout-minutes"))
+    best = saved.ids[max(range(len(scores)), key=scores.__getitem__)]
     assert got["metadatas"][got["ids"].index(best)]["title"] == "Workflow syntax"
 
 
@@ -299,9 +298,9 @@ def test_interrupted_ingest_keeps_bm25_consistent_with_chroma_and_resumes(paths,
     collection = ingest.open_collection(chroma)
     stored = set(collection.get(include=[])["ids"])
     assert len(stored) == 2
-    assert set(pickle.loads(bm25.read_bytes())["ids"]) == stored  # no BM25 ids missing from Chroma
+    assert set(keyword_index.load(bm25).ids) == stored  # no BM25 ids missing from Chroma
 
     resumed = FakeEmbed()
     stats = ingest.ingest(docs, chroma, bm25, resumed)
     assert stats["total"] == 5 and stats["added"] == 3
-    assert len(pickle.loads(bm25.read_bytes())["ids"]) == 5
+    assert len(keyword_index.load(bm25).ids) == 5
