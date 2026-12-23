@@ -42,8 +42,8 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
   answerable docs questions were refused by Flash-Lite.
 
 ## Not verified
-- The Docker image and the monitoring profile were not built or started (Docker was not running); `docker compose config`
-  accepts both. zizmor in the image is therefore untested.
+- The monitoring profile (Prometheus, Grafana) was never started; `docker compose config` accepts it. The Docker image itself
+  passed its build, `/health` smoke test and Trivy scan in CI (PR 3), but zizmor was not run inside it.
 - PR comments of the GitHub Action. The rest of it was tested on 2026-12-23 on a job that failed on purpose (rules only,
   temporary branch, since deleted): https://github.com/Ujjwalraj1808/devops-copilot/actions/runs/51225260367
 - Fetching logs from a run URL with a personal `GITHUB_TOKEN`. The same code worked with the token of an Actions job.
