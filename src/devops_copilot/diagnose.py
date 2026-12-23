@@ -332,8 +332,8 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     note, more = redact.redact(request.note)
     workflow = None
     if request.workflow:
-        workflow, third = redact.redact(request.workflow.replace("\r\n", "\n"))
-        more = {**more, **third}
+        workflow, third = redact.redact(request.workflow.replace("\r\n", "\n"), yaml=True)
+        more = {k: more.get(k, 0) + third.get(k, 0) for k in {**more, **third}}
     request = Request(text, workflow, note, request.source, request.step, request.step_started, request.step_completed)
     lines = parse(text)
     step = _step_range(lines, request)
@@ -347,7 +347,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
         for i in dict.fromkeys([match.line if match else None, first, *(match.related if match else ())])
         if i is not None
     ]
-    stats["redacted"] = sum(removed.values()) + sum(more.values())
+    stats["redacted"] = stats.get("redacted", 0) + sum(removed.values()) + sum(more.values())
     stats["known_failure"] = match.failure.id if match else None
 
     def shown_line(i: int) -> dict:

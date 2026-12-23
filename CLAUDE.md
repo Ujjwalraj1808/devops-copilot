@@ -62,6 +62,9 @@ uv run python eval/run_eval.py                        # first docs eval; needs G
   pickle). A new release needs its URL and SHA-256 in `src/devops_copilot/docs_index.json`.
 - `analyze.lint` runs actionlint (errors), zizmor (security) and WorkflowTrim (waste); a missing tool is reported in
   `tools`, never raised. LLM patches are labelled "AI suggestion" and count as verified only without new findings.
+- Every user text goes through `redact.redact` before it is routed, saved or sent: chat in `assistant.clean_message`, files in
+  `files.extract`, workflows in `analyze.analyze` (`yaml=True` keeps the YAML valid), logs in `diagnose.diagnose`. New
+  patterns must be linear; add hostile input to `SPEED` in `tests/test_redact.py`.
 - `action.yml` + `scripts/action.sh` run the CLI from this repo. Log text never goes to stdout there (a quoted line could
   act as a workflow command). `actionlint-py` and `mcp` are extras (`cli`, `mcp`), so the Docker image does not have them.
 - Say "citations" or "cited sources exist", not "verified citations": code only checks the numbers. Support is estimated by

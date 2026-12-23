@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from devops_copilot import chat, diagnose, prompts, providers, retrieval, router, web
+from devops_copilot import analyze, chat, diagnose, prompts, providers, redact, retrieval, router, web
 from devops_copilot import files as files_module
 from devops_copilot import store as store_module
 
@@ -42,6 +42,18 @@ def _llm_events(system: str, history: list[dict], prompt: str, stats: dict) -> I
     yield {"event": "done", "sources": [], "citation_ok": True}
 
 
+def clean_message(message: str, stats: dict) -> tuple[str, str]:
+    """The message without secrets, and the notice for the user ("" when nothing was removed).
+
+    Called before a message is routed, saved or sent anywhere."""
+    message, removed = redact.redact(message, yaml=analyze.extract_yaml(message) is not None)
+    count = sum(removed.values())
+    if not count:
+        return message, ""
+    stats["redacted"] = count
+    return message, redact.notice(count, "your message")
+
+
 def persist_events(
     store: store_module.OwnerStore, conversation_id: str, message: str, events: Iterator[dict], state: dict
 ) -> Iterator[dict]:
@@ -53,8 +65,9 @@ def persist_events(
         elif event["event"] == "done":
             event["route"] = state["route"]
             event["route_reason"] = state.get("route_reason", "")
-            if state.get("notice"):
-                event["notice"] = state["notice"]
+            notices = [state.get("notice"), state.get("redaction_notice")]
+            if any(notices):
+                event["notice"] = " ".join(filter(None, notices))
             meta = {k: v for k, v in event.items() if k != "event"}
             meta["files"] = state.get("files", [])
             store.add_turn(conversation_id, message, "".join(parts), meta, time.time())
@@ -69,12 +82,13 @@ def diagnose_turn(
     retriever: retrieval.Retriever,
     store: store_module.OwnerStore,
     stats: dict,
+    redaction_notice: str = "",
 ) -> Iterator[dict]:
     """Run the failure doctor and save the exchange. Only redacted text reaches the database."""
     stats["route"] = "diagnose"
     request = load()
     events = diagnose.events(diagnose.diagnose(request, retriever, use_llm, stats))
-    state = {"route": "diagnose", "route_reason": reason}
+    state = {"route": "diagnose", "route_reason": reason, "redaction_notice": redaction_notice}
     yield from persist_events(store, conversation_id, diagnose.saved_message(request), events, state)
 
 
@@ -88,12 +102,14 @@ def run_turn(
     store: store_module.OwnerStore,
     stats: dict,
 ) -> Iterator[dict]:
+    message, redaction_notice = clean_message(message, stats)
     history = store.history(conversation_id)
     attached = store.get_files(conversation_id, file_ids)
     decision = router.route(message, mode, bool(attached))
     state: dict[str, Any] = {
         "route": decision.name,
         "route_reason": decision.reason,
+        "redaction_notice": redaction_notice,
         "files": [{"id": f["id"], "name": f["name"], "kind": f["kind"]} for f in attached],
     }
     stats["route"] = decision.name
@@ -141,7 +157,14 @@ def run_turn(
         events = _llm_events(CODE_PROMPT, history, prompt, stats)
     elif decision.name == "diagnose":
         return diagnose_turn(
-            conversation_id, lambda: diagnose.from_message(message), decision.reason, True, retriever, store, stats
+            conversation_id,
+            lambda: diagnose.from_message(message),
+            decision.reason,
+            True,
+            retriever,
+            store,
+            stats,
+            redaction_notice,
         )
     elif decision.name == "files":
         events = _llm_events(FILES_PROMPT, history, prompt, stats)

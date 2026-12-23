@@ -454,7 +454,7 @@ function renderDiagnosis(d) {
   }
   if (d.verify) html += `<h6>How to verify</h6><div>${render(d.verify, [])}</div>`;
   const removed = Object.values(d.redacted || {}).reduce((a, b) => a + b, 0);
-  if (removed) html += `<p class="note">🔒 ${removed} secret${removed === 1 ? " was" : "s were"} removed from the log before it was saved or sent to an AI.</p>`;
+  if (removed) html += `<p class="note">🔒 ${removed} secret${removed === 1 ? " was" : "s were"} removed before it was saved or sent to an AI.</p>`;
   return html + `<button type="button" class="comment">Copy as GitHub comment</button></div>`;
 }
 
@@ -598,6 +598,7 @@ async function uploadFile(file) {
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "upload failed");
     Object.assign(entry, {id: data.file_id, name: data.name, kind: data.kind, status: "ready"});
     if (data.truncated) entry.name += " (truncated)";
+    if (data.redacted) entry.name += ` (🔒 ${data.redacted} secret${data.redacted === 1 ? "" : "s"} removed)`;
   } catch (err) { Object.assign(entry, {status: "error", error: err.message}); }
   renderAttached();
 }

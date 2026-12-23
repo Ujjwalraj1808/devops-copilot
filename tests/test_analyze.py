@@ -84,6 +84,7 @@ def test_analyze_clean_workflow(monkeypatch):
         "repaired_yaml": None,
         "diff": "",
         "repair_note": "no safe automatic fix",
+        "redacted": 0,
     }
 
 

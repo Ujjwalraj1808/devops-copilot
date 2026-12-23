@@ -44,6 +44,7 @@ class Extracted:
     text: str
     chars: int  # characters in the extracted text before truncation
     truncated: bool
+    redacted: int = 0  # secrets removed from the text
 
 
 def sanitize_name(filename: str) -> str:
@@ -148,11 +149,10 @@ def extract(filename: str, data: bytes) -> Extracted:
         raise FileError("The file has no text content.")
     chars = len(text)
     is_log = suffix == ".log" or (kind == "text" and logtext.looks_like_log(text))
-    if is_log:
-        text, _ = redact.redact(text)  # before it is stored
+    text, removed = redact.redact(text, yaml=language == "yaml")  # before it is stored
     # The error is usually at the end of a log, so a long one is shortened in the middle instead of cut off.
     kept = logtext.condense(text, config.MAX_FILE_CHARS) if is_log else text[: config.MAX_FILE_CHARS]
-    return Extracted(name, kind, language, kept, chars, chars > config.MAX_FILE_CHARS)
+    return Extracted(name, kind, language, kept, chars, chars > config.MAX_FILE_CHARS, sum(removed.values()))
 
 
 def render_for_prompt(files: list[dict]) -> str:

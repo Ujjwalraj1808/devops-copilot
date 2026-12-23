@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-from devops_copilot import chat, gemini, prompts, providers, retrieval
+from devops_copilot import chat, gemini, prompts, providers, redact, retrieval
 from devops_copilot import workflowtrim_adapter as workflowtrim
 
 EXPLAIN_PROMPT = prompts.WORKFLOW_EXPLAIN
@@ -164,7 +164,8 @@ def unified_diff(before: str, after: str, label: str = "repaired") -> str:
 
 
 def analyze(text: str) -> dict:
-    """Tool output only. Raises ValueError for invalid YAML."""
+    """Tool output only. Raises ValueError for invalid YAML. Secrets are removed first, so no finding can quote one."""
+    text, removed = redact.redact(text, yaml=True)
     parse_yaml(text)
     found = lint(text)
     try:
@@ -177,6 +178,7 @@ def analyze(text: str) -> dict:
         "repaired_yaml": repaired,
         "diff": unified_diff(text, repaired) if repaired else "",
         "repair_note": None if repaired else NO_SAFE_FIX,
+        "redacted": sum(removed.values()),
     }
 
 

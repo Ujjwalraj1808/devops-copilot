@@ -20,7 +20,7 @@ TOKENS = Counter("copilot_llm_tokens", "Tokens reported by the providers.", ["ki
 DIAGNOSES = Counter(
     "copilot_diagnoses", "Diagnoses by known failure (none: no rule matched).", ["rule"], registry=REGISTRY
 )
-REDACTIONS = Counter("copilot_redacted_secrets", "Secrets removed from logs.", registry=REGISTRY)
+REDACTIONS = Counter("copilot_redacted_secrets", "Secrets removed from user input.", registry=REGISTRY)
 CHUNKS = Gauge("copilot_docs_index_chunks", "Chunks in the docs index.", registry=REGISTRY)
 
 
@@ -35,7 +35,7 @@ def observe(route: str, status: int, seconds: float, stats: dict) -> None:
         TOKENS.labels(kind.removesuffix("_tokens")).inc(stats.get(kind) or 0)
     if "known_failure" in stats:
         DIAGNOSES.labels(stats["known_failure"] or "none").inc()
-        REDACTIONS.inc(stats.get("redacted") or 0)
+    REDACTIONS.inc(stats.get("redacted") or 0)
 
 
 def allowed(authorization: str) -> bool:

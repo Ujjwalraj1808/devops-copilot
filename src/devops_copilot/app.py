@@ -345,13 +345,14 @@ def post_chat(req: ChatRequest, request: Request):
     started = time.perf_counter()
     conversations = writable_store(request, req.session_id)
     stats: dict = {}
-    around, yaml_text = diagnose.split_workflow(req.message) if req.mode == "auto" else ("", None)
+    message, removed = assistant.clean_message(req.message, stats)
+    around, yaml_text = diagnose.split_workflow(message) if req.mode == "auto" else ("", None)
     # A workflow pasted together with its error is a failure to diagnose, not a file to review.
     if yaml_text is not None and not router.is_failure(around):
         stats["route"] = "workflow"
-        state = {"route": "workflow", "route_reason": "workflow YAML detected"}
-        events = analysis_events(run_analysis(yaml_text, started), req.message, stats)
-        events = assistant.persist_events(conversations, req.session_id, req.message, events, state)
+        state = {"route": "workflow", "route_reason": "workflow YAML detected", "redaction_notice": removed}
+        events = analysis_events(run_analysis(yaml_text, started), message, stats)
+        events = assistant.persist_events(conversations, req.session_id, message, events, state)
     else:
         events = assistant.run_turn(
             conversation_id=req.session_id,
@@ -409,13 +410,15 @@ def post_upload(req: UploadRequest, request: Request):
         log_request("/upload", 400, started, {})
         raise HTTPException(400, str(e)) from e
     file_id = conversations.add_file(req.session_id, extracted, time.time())
-    log_request("/upload", 200, started, {"file_kind": extracted.kind, "file_chars": extracted.chars})
+    facts = {"file_kind": extracted.kind, "file_chars": extracted.chars, "redacted": extracted.redacted}
+    log_request("/upload", 200, started, facts)
     return {
         "file_id": file_id,
         "name": extracted.name,
         "kind": extracted.kind,
         "chars": extracted.chars,
         "truncated": extracted.truncated,
+        "redacted": extracted.redacted,
     }
 
 
@@ -444,6 +447,7 @@ def post_analyze(req: AnalyzeRequest):
     started = time.perf_counter()
     stats: dict = {}
     result = run_analysis(req.yaml_text, started)
+    stats["redacted"] = result["redacted"]
     explanation = []
     done: dict = {"sources": [], "citation_ok": True}
     try:

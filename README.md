@@ -53,7 +53,8 @@ the page says that the index is missing; see [Docs index](#docs-index).
 
 Paste a log, upload a `.log` file or give the URL of an Actions run. The steps are:
 
-1. Tokens, passwords and keys are redacted before the log is stored or sent anywhere.
+1. Tokens, passwords and keys are redacted before the log is stored or sent anywhere. The same happens to every chat
+   message, pasted workflow and uploaded file, and you are told how many were removed.
 2. Code finds the failing step and the first real error, and keeps the line numbers of the original log.
 3. The log is matched against 34 known failures in [known_failures.yaml](src/devops_copilot/known_failures.yaml).
 4. An LLM, if there is one, gets the relevant part of the log and the matching documentation.
@@ -313,7 +314,9 @@ before it returns a diff. Since the UI has no run-history input for S1, it uses 
 - The rules know 34 failures. For anything else you need an LLM.
 - All evaluation logs are synthetic, written to match the real messages of each tool. Real logs are longer and messier.
 - Redaction uses patterns. A secret in an unusual format can slip through, so do not paste logs you would not share with
-  your AI provider. It covers diagnoses and uploaded logs, not the other chat modes.
+  your AI provider. It covers chat messages, workflows, logs and uploaded files.
+  Not caught, for example: a value on the line after its name, a Kubernetes `name:`/`value:` pair, escaped JSON inside a
+  string, `$` followed only by letters (it looks like a variable), and a password in a plain sentence.
 - Reading a run URL needs a `GITHUB_TOKEN`, and only github.com works.
 - Only GitHub Actions workflows are linted. Logs of other CI systems can be pasted, but steps are found only in the
   GitHub format.
