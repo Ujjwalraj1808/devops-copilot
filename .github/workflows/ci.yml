@@ -79,7 +79,7 @@ jobs:
       - run: uv export --frozen --no-dev --no-emit-project --no-hashes -o audit-requirements.txt
       # The four ignored chromadb advisories affect the Chroma HTTP server and its auth providers. This app only
       # uses the embedded PersistentClient and never runs a Chroma server, and no patched release exists yet.
-      # Re-check when chromadb ships a fix (see CLAUDE.md, "Known issues").
+      # Re-check when chromadb ships a fix.
       # The four orjson 3.13.0 advisories (PYSEC-2026-4403..4406, no fixed release on 2026-12-14): orjson comes in
       # only through chromadb, which imports it only in its HTTP client and server modules, never used here.
       - run: >-
