@@ -145,3 +145,34 @@ def test_test_failure_is_a_symptom(body, expected):
 def test_jest_does_not_mix_failures():
     result = run("FAIL a.test.js\n  ● first\nExpected: 4\n  ● second\nReceived: 2\nTests: 2 failed")
     assert result["test_failure"] == {"file": "a.test.js", "name": "first", "expected": "4"}
+
+
+CURL = "##[group]Run ./check.sh\n##[endgroup]\ncurl: (6) Could not resolve host: mirror.example.org\n"
+EXIT = "\n##[error]Process completed with exit code 1."
+
+
+@pytest.mark.parametrize(
+    "success", ["Retry succeeded", "Warning: Will retry in 1 second\nHTTP 200", "Retry successful"]
+)
+def test_recovered_dns_in_same_step(success):
+    result = run(CURL + success + "\nRangeError: bad port 70000" + EXIT)
+    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["first_error"]["text"] == "RangeError: bad port 70000"
+    assert result["evidence"] == [result["first_error"]]
+
+
+@pytest.mark.parametrize("tail", ["", "Will retry in 1 second\nRetries exhausted", "HTTP 200 from another endpoint"])
+def test_unrecovered_dns_is_still_the_cause(tail):
+    result = run(CURL + tail + EXIT)
+    assert result["known_failure"] == "network-failure" and result["status"] == "diagnosed"
+    assert result["evidence"][0]["line"] == 3
+
+
+def test_new_dns_failure_after_successful_retry():
+    result = run(CURL + "Retry succeeded\ncurl: (6) Could not resolve host: registry.example.org" + EXIT)
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 5
+
+
+def test_success_for_another_host_does_not_erase_dns_failure():
+    result = run(CURL + "curl: (6) Could not resolve host: other.example.org\nRetry 1 succeeded" + EXIT)
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 3

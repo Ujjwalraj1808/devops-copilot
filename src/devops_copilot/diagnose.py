@@ -15,7 +15,7 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from devops_copilot import analyze, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
@@ -147,6 +147,37 @@ def _job_range(lines: list[Line], step: range | None) -> range:
     while stop < len(lines) and lines[stop].job == job:
         stop += 1
     return range(start, stop)
+
+
+def _without_recovered_dns(lines: list[Line], region: range) -> list[Line]:
+    """Mask only confirmed curl recoveries for matching. Keep the original excerpt and line numbers."""
+    candidates = lines.copy()
+    pending: list[int] = []
+    retrying = False
+    for i in region:
+        text = lines[i].text.strip()
+        if pending and (
+            i - pending[-1] > 10 or lines[i].step != lines[pending[-1]].step or text.startswith("##[group]")
+        ):
+            pending.clear()
+            retrying = False
+        if text.startswith("curl: (6) Could not resolve host"):
+            if pending and lines[pending[-1]].text.strip() != text:
+                pending.clear()
+            pending.append(i)
+            retrying = False
+        elif pending:
+            if re.search(
+                r"\bretry(?:ing)?(?:\s+#?\d+)?\s+(?:succeeded|successful|success|succeeds|ok)\b", text, re.IGNORECASE
+            ) or (retrying and re.match(r"HTTP(?:/[\d.]+)?\s+2\d\d\b", text)):
+                for index in pending:
+                    candidates[index] = replace(lines[index], text="")
+                pending.clear()
+            elif re.search(r"\b(?:will retry|retrying|retry attempt)\b", text, re.IGNORECASE):
+                retrying = True
+            elif text.startswith(("##[error]", "curl:", "Retries exhausted")):
+                pending.clear()
+    return candidates
 
 
 def _first_error(lines: list[Line], region: range) -> int | None:
@@ -365,8 +396,9 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     lines = parse(text)
     step = _step_range(lines, request)
     region = step or range(len(lines))
-    first = _first_error(lines, region)
-    match = known_failures.find([line.text for line in lines], step, job=_job_range(lines, step))
+    candidates = _without_recovered_dns(lines, region)
+    first = _first_error(candidates, region)
+    match = known_failures.find([line.text for line in candidates], step, job=_job_range(lines, step))
     centers = [
         i
         for i in dict.fromkeys([match.line if match else None, first, *(match.related if match else ())])
