@@ -59,7 +59,8 @@ def test_the_failing_step_wins_over_an_earlier_tolerated_error():
 def test_recovered_error_is_not_root_cause():
     text = (LOGS.parent / "regressions" / "10-node.log").read_text(encoding="utf-8")
     got = run(text)
-    assert got["status"] == "not_enough_evidence" and got["known_failure"] is None
+    assert got["status"] == "diagnosed" and got["known_failure"] is None
+    assert "70000" in got["root_cause"] and got["error"]["symbol"] == "port"
     assert got["failing_step"] == "Run node scripts/check.mjs"
     assert got["first_error"]["line"] == 19 and got["evidence"] == [got["first_error"]]
     assert all(line["line"] >= 15 for line in got["excerpt"])
@@ -156,7 +157,8 @@ EXIT = "\n##[error]Process completed with exit code 1."
 )
 def test_recovered_dns_in_same_step(success):
     result = run(CURL + success + "\nRangeError: bad port 70000" + EXIT)
-    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["known_failure"] is None and result["status"] == "diagnosed"
+    assert "70000" in result["root_cause"] and result["error"]["symbol"] == "port"
     assert result["first_error"]["text"] == "RangeError: bad port 70000"
     assert result["evidence"] == [result["first_error"]]
 
@@ -187,7 +189,8 @@ NPM_DNS = "##[group]Run npm ci && npm test\n##[endgroup]\nnpm WARN network getad
 )
 def test_curl_retry_reaches_next_command(command):
     result = run(CURL + RETRY + command + "\nRangeError: bad port 70000" + EXIT)
-    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["known_failure"] is None and result["status"] == "diagnosed"
+    assert "70000" in result["root_cause"] and result["error"]["symbol"] == "port"
     assert result["first_error"] == {"line": 6, "text": "RangeError: bad port 70000"}
     assert result["evidence"] == [result["first_error"]]
 
@@ -195,7 +198,8 @@ def test_curl_retry_reaches_next_command(command):
 @pytest.mark.parametrize("added", ["added 42 packages, and audited 43 packages in 2s", "added 1 package in 1s"])
 def test_npm_install_recovers_after_warning(added):
     result = run(NPM_DNS + added + "\nRangeError: bad port 70000" + EXIT)
-    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["known_failure"] is None and result["status"] == "diagnosed"
+    assert "70000" in result["root_cause"] and result["error"]["symbol"] == "port"
     assert result["first_error"]["line"] == 5 and result["evidence"] == [result["first_error"]]
 
 
