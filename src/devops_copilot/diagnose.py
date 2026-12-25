@@ -169,10 +169,10 @@ def _without_recovered_dns(lines: list[Line], region: range, exit_code: int | No
     retrying = False
     for i in region:
         text = lines[i].text.strip()
-        boundary = text.startswith(("##[group]", "##[error]")) or (
+        boundary = text.startswith("##[group]") or (
             i > region.start and (lines[i].step, lines[i].job) != (lines[i - 1].step, lines[i - 1].job)
         )
-        if boundary or re.match(r"npm (?:ERR!|error)(?:\s|$)", text, re.IGNORECASE):
+        if boundary or text.startswith("##[error]") or re.match(r"npm (?:ERR!|error)(?:\s|$)", text, re.IGNORECASE):
             npm_warnings.clear()
         if re.match(r"npm warn network\b.*\bENOTFOUND\b", text, re.IGNORECASE):
             npm_warnings.append(i)
@@ -197,7 +197,7 @@ def _without_recovered_dns(lines: list[Line], region: range, exit_code: int | No
             http_ok = re.match(r"HTTP(?:/[\d.]+)?\s+2\d\d\b", text)
             if re.search(
                 r"\bretry(?:ing)?(?:\s+#?\d+)?\s+(?:succeeded|successful|success|succeeds|ok)\b", text, re.IGNORECASE
-            ) or (retrying and (http_ok or next_command)):
+            ) or (retrying and (http_ok or next_command or (exit_code != 6 and error_parser.independent_error(text)))):
                 for index in pending:
                     candidates[index] = replace(lines[index], text="")
                 pending.clear()

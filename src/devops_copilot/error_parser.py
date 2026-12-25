@@ -97,6 +97,19 @@ def _parse(text: str) -> Diagnostic | None:
     return error
 
 
+def independent_error(text: str) -> bool:
+    """A new compiler/runtime diagnostic, not a wrapper repeating a network failure."""
+    diagnostic = _parse(text[:400])
+    if not diagnostic or re.search(r"curl|ENOTFOUND|resolve host|DNS|network|EAI_AGAIN", text, re.IGNORECASE):
+        return False
+    return diagnostic.classification == "cause" or diagnostic.type in {
+        "TypeError",
+        "RangeError",
+        "SyntaxError",
+        "ReferenceError",
+    }
+
+
 def _location(error: Diagnostic, before: list[str], after: list[str]) -> None:
     if error.type == "javac":
         for text in after[:3]:

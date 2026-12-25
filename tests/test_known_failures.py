@@ -223,6 +223,32 @@ def test_npm_later_dns_error_remains():
     assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 5
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "RangeError: bad port 70000",
+        "./app.go:8:2: undefined: processOrder",
+        "TypeError: Cannot read properties of null",
+    ],
+)
+def test_clear_failure_after_retry(error):
+    got = run(CURL + RETRY + error + EXIT)
+    assert got["known_failure"] is None and got["first_error"] == {"line": 5, "text": error}
+    assert got["status"] == ("not_enough_evidence" if error.startswith("TypeError") else "diagnosed")
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "Retries exhausted\nRangeError: bad port 70000",
+        "curl: (6) Could not resolve host: mirror.example.org",
+        "Error: Process completed with exit code 1.",
+    ],
+)
+def test_dns_still_final(tail):
+    assert run(CURL + RETRY + tail + EXIT)["known_failure"] == "network-failure"
+
+
 def test_curl_dns_exit_code_survives_cleanup():
     result = run(CURL + RETRY + "+ echo cleanup" + EXIT.replace("code 1", "code 6"))
     assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 3
