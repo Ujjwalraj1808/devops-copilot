@@ -447,6 +447,10 @@ function renderDiagnosis(d) {
   if (d.fix) html += `<h6>${d.status === "diagnosed" ? "Fix" : "Next step"}</h6><div>${render(d.fix, d.sources || [])}</div>`;
   if (d.patch) {
     const c = d.patch.checks;
+    const status = d.patch.verification_status;
+    const label = status === "checked" ? "Static checks passed. Execution has not been tested."
+      : status === "manual_review" ? "Manual review required" : "Not verified";
+    html += `<p><strong>${label}</strong></p>`;
     html += `<h6>Suggested workflow change (AI suggestion)</h6><div class="checks">${mark(c.yaml, "YAML parses", "YAML does not parse")}${["actionlint", "zizmor", "workflowtrim"].map(t => mark(c[t], `${t}: nothing new`, `${t}: new findings`, `${t} did not run`)).join("")}</div>${diffHtml(d.patch.diff)}`;
     const notes = [...c.new_issues.map(i => `${i.tool} line ${i.line}: ${i.message}`), ...d.patch.warnings.map(w => `Check this: it ${w}`)];
     if (notes.length) html += `<ul class="findings">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ul>`;

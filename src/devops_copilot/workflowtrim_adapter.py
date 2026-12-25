@@ -5,8 +5,6 @@ import re
 from devops_copilot.workflowtrim import repair as workflowtrim_repair
 from devops_copilot.workflowtrim.rules import detect as workflowtrim_detect
 
-REPAIR_TIMEOUT_MINUTES = 10
-
 
 def _line_for_location(text: str, location: str) -> int:
     if location == "workflow":
@@ -25,20 +23,20 @@ def detect(yaml_text: str) -> list[dict]:
             "tool": "workflowtrim",
             "smell_id": smell_id,
             "line": _line_for_location(yaml_text, location),
-            "message": message,
+            "message": (
+                message + ". Review recent successful run durations before setting a timeout."
+                if smell_id == "S1"
+                else message
+            ),
         }
         for smell_id, location, message in workflowtrim_detect(yaml_text)
     ]
 
 
 def repair(yaml_text: str) -> str | None:
-    """Return a conservative repair only when WorkflowTrim's safety checks all pass.
-
-    S1 has no run-history data in this single-workflow UI, so use the guide's
-    conservative 10-minute default. Detect-only findings remain in the result.
-    """
-    repaired, applied = workflowtrim_repair.repair(yaml_text, timeout=REPAIR_TIMEOUT_MINUTES)
+    """Propose a structurally checked candidate. The caller lints both versions before publication."""
+    repaired, applied = workflowtrim_repair.repair(yaml_text, timeout=None)
     if not applied or repaired == yaml_text:
         return None
-    checks = workflowtrim_repair.check(yaml_text, repaired, applied)
+    checks = workflowtrim_repair.check_structure(yaml_text, repaired, applied)
     return repaired if all(checks.values()) else None

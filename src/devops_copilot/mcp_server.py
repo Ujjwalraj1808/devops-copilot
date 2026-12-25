@@ -51,7 +51,7 @@ def diagnose_log(log: str = "", run_url: str = "", workflow: str = "") -> dict[s
 @server.tool(annotations=READ_ONLY)
 def analyze_workflow(workflow: str) -> dict[str, Any]:
     """Check the text of a GitHub Actions workflow: issues (actionlint), security (zizmor) and smells (wasted minutes),
-    with a safe automatic repair as a diff when there is one. `tools` says which checks ran."""
+    with a statically checked repair as a diff when there is one. `tools` says which checks ran."""
     if len(workflow) > cli.MAX_WORKFLOW_BYTES:
         raise ToolError("The workflow is too large.")
     try:

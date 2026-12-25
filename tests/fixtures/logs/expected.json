@@ -144,6 +144,21 @@
   "evidence": "Credentials could not be loaded",
   "exit_code": null
  },
+ "runner-lost": {
+  "step": null,
+  "evidence": "The self-hosted runner: build-01 lost communication with the server.",
+  "exit_code": null
+ },
+ "service-container": {
+  "step": null,
+  "evidence": "Failed to initialize containers. One or more containers failed to start.",
+  "exit_code": null
+ },
+ "action-timeout": {
+  "step": "Run actions/cache@v4",
+  "evidence": "The action cache has timed out after 5 minutes.",
+  "exit_code": null
+ },
  "job-timeout": {
   "step": "Run npm test -- --watch",
   "evidence": "has exceeded the maximum execution time",

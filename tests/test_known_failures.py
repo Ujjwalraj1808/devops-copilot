@@ -50,3 +50,59 @@ def test_values_from_the_log_cannot_inject_commands():
 def test_the_failing_step_wins_over_an_earlier_tolerated_error():
     log = "##[group]Run npm audit\n##[endgroup]\ncurl: (6) Could not resolve host: audit.example\n##[group]Run ./x.sh\n##[endgroup]\na.sh: line 1: ./x.sh: Permission denied\n##[error]Process completed with exit code 126."
     assert run(log)["known_failure"] == "script-permission-denied"
+
+
+def test_recovered_error_is_not_root_cause():
+    text = (LOGS.parent / "regressions" / "10-node.log").read_text(encoding="utf-8")
+    got = run(text)
+    assert got["status"] == "not_enough_evidence" and got["known_failure"] is None
+    assert got["failing_step"] == "Run node scripts/check.mjs"
+    assert got["first_error"]["line"] == 19 and got["evidence"] == [got["first_error"]]
+    assert all(line["line"] >= 15 for line in got["excerpt"])
+
+
+def test_related_lines_and_prerequisites_stay_inside_step():
+    assert known_failures.find(["exit code 126", "./build: Permission denied"], range(1, 2)) is None
+    lines = ["npm ERR! Found: old", "npm ERR! code ERESOLVE", "npm ERR! Found: current", "npm ERR! Found: later"]
+    match = known_failures.find(lines, range(1, 3))
+    assert match and match.related == (2,)
+    assert known_failures.find(lines).failure.id == "npm-eresolve"
+
+
+def test_earlier_error_does_not_fill_an_empty_api_step():
+    text = "##[group]Run setup\n##[endgroup]\nnpm error ERESOLVE\n##[group]Run build\n##[endgroup]\nwaiting"
+    got = run(text, step="Run build")
+    assert got["first_error"] is None and not got["evidence"] and not got["known_failure"]
+
+
+def test_repeated_step_names_do_not_merge_attempts():
+    text = "##[group]Run build\n##[endgroup]\nnpm error ERESOLVE\n##[group]Run build\n##[endgroup]\n"
+    text += "RangeError: invalid port\n##[error]Process completed with exit code 1."
+    for kwargs in ({}, {"step": "Run build"}):
+        got = run(text, **kwargs)
+        assert got["known_failure"] is None and got["first_error"]["line"] == 6
+
+
+@pytest.mark.parametrize("rule", ["job-timeout", "runner-lost", "service-container"])
+def test_job_annotation_can_follow_the_failed_step(rule):
+    annotation = (LOGS / f"{rule}.log").read_text(encoding="utf-8").split("##[error]", 1)[1].splitlines()[0]
+    text = "##[group]Run build\n##[endgroup]\nwaiting\nPost job cleanup.\n##[error]" + annotation
+    got = run(text, step="Run build")
+    assert got["known_failure"] == rule and got["evidence"][0]["line"] == 5
+
+
+def test_job_scope_is_explicit_and_action_timeout_is_local():
+    assert {f.id for f in known_failures.load() if f.scope == "job"} == {
+        "runner-lost",
+        "service-container",
+        "job-timeout",
+    }
+    lines = ["The action cache has timed out after 5 minutes.", "unknown failure"]
+    assert known_failures.find(lines, range(1, 2)) is None
+    assert known_failures.find(lines, range(1)) is not None
+
+
+def test_other_jobs_cannot_supply_job_annotations():
+    text = "other\tSetup\t2026-01-01T00:00:00Z The job running on runner x has exceeded the maximum execution time of 5 minutes.\n"
+    text += "build\tTest\t2026-01-01T00:00:01Z ##[error]Process completed with exit code 1."
+    assert run(text)["known_failure"] is None

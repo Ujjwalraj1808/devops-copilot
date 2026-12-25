@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_analyze import CLEAN, HARDENED, INVALID, NO_TIMEOUT
+from test_analyze import CLEAN, HARDENED, INVALID, WITH_ARTIFACT
 from test_chat import CHUNKS, FakeGemini, FakeRetriever
 
 from devops_copilot import analyze, cli, config, ghlogs, providers
@@ -40,6 +40,15 @@ def test_diagnose_stdin_as_json_and_utf16(capsys, monkeypatch):
     assert cli.main(["diagnose", "-", "--no-llm", "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "diagnosed" and result["source"] == {"kind": "file", "name": "stdin"}
+
+
+@pytest.mark.parametrize("source", ["file", "stdin"])
+def test_recovered_failure_abstains(capsys, monkeypatch, source):
+    path = ROOT / "tests/fixtures/regressions/10-node.log"
+    stdin(monkeypatch, path.read_bytes())
+    assert cli.main(["diagnose", str(path) if source == "file" else "-", "--no-llm", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "not_enough_evidence" and result["first_error"]["line"] == 19
 
 
 def test_diagnose_exit_codes(capsys, monkeypatch, tmp_path):
@@ -79,10 +88,11 @@ def test_analyze_a_repository(capsys, tmp_path):
     (result,) = json.loads(capsys.readouterr().out)
     assert result["file"].endswith("/a.yml") and result["security"] == []
     (folder / "b.yaml").write_text(INVALID)
-    (folder / "c.yml").write_text(NO_TIMEOUT)
+    (folder / "c.yml").write_text(WITH_ARTIFACT)
     assert cli.main(["analyze", str(tmp_path), "--no-llm"]) == 1
     out = capsys.readouterr().out
-    assert "Invalid YAML" in out and "Security:" in out and "Waste:" in out and "+    timeout-minutes: 10" in out
+    assert "Invalid YAML" in out and "Security:" in out and "Waste:" in out and "+          retention-days: 7" in out
+    assert "S1" in out and "+    timeout-minutes:" not in out
 
 
 def test_analyze_problems_exit_2(capsys, monkeypatch, tmp_path):

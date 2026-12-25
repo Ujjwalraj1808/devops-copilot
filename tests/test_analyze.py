@@ -16,6 +16,13 @@ jobs:
       - run: echo hi
 """
 NO_TIMEOUT = CLEAN.replace("    timeout-minutes: 10\n", "")
+WITH_ARTIFACT = (
+    NO_TIMEOUT
+    + """      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: dist/
+"""
+)
 BAD_EXPRESSION = CLEAN.replace("echo hi", "echo ${{ github.event_name = 'push' }}")
 HARDENED = CLEAN.replace("on: push\n", "on: push\npermissions: {}\n").replace(
     "actions/checkout@v4\n",
@@ -25,7 +32,7 @@ INVALID = "on: push\njobs:\n  test:\n    runs-on: [ubuntu-latest\n"
 
 
 class FakeWorkflowTrim:
-    """Stands in for the unwired adapter: flags a job without timeout-minutes and repairs it."""
+    """Report missing timeouts but only repair the artifact fixture."""
 
     def __init__(self, monkeypatch, repair_ok=True):
         self.repair_ok = repair_ok
@@ -38,9 +45,9 @@ class FakeWorkflowTrim:
         return [{"tool": "workflowtrim", "smell_id": "missing-timeout", "line": 4, "message": "job has no timeout"}]
 
     def repair(self, text):
-        if "timeout-minutes" in text or not self.repair_ok:
+        if "path: dist/" not in text or "retention-days" in text or not self.repair_ok:
             return None
-        return text.replace("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n")
+        return text + "          retention-days: 7\n"
 
 
 @pytest.mark.parametrize(
@@ -88,18 +95,18 @@ def test_analyze_clean_workflow(monkeypatch):
     }
 
 
-def test_analyze_missing_timeout_diff_adds_it(monkeypatch):
+def test_analyze_missing_timeout_diff_only_repairs_artifact(monkeypatch):
     FakeWorkflowTrim(monkeypatch)
-    result = analyze.analyze(NO_TIMEOUT)
+    result = analyze.analyze(WITH_ARTIFACT)
     assert result["smells"][0]["smell_id"] == "missing-timeout"
-    assert "+    timeout-minutes: 10\n" in result["diff"]
+    assert "+          retention-days: 7\n" in result["diff"] and "timeout-minutes:" not in result["diff"]
     assert result["diff"].startswith("--- workflow.yml\n+++ workflow.yml (repaired)\n")
-    assert result["repaired_yaml"] == CLEAN and result["repair_note"] is None
+    assert result["repaired_yaml"] == WITH_ARTIFACT + "          retention-days: 7\n" and result["repair_note"] is None
 
 
 def test_analyze_no_safe_fix(monkeypatch):
     FakeWorkflowTrim(monkeypatch, repair_ok=False)
-    result = analyze.analyze(NO_TIMEOUT)
+    result = analyze.analyze(WITH_ARTIFACT)
     assert result["repaired_yaml"] is None and result["diff"] == "" and result["repair_note"] == "no safe automatic fix"
 
 
@@ -109,12 +116,27 @@ def test_analyze_invalid_yaml_raises_without_running_tools(monkeypatch):
         analyze.analyze(INVALID)
 
 
-def test_vendored_workflowtrim_detects_and_repairs_missing_timeout():
+def test_vendored_workflowtrim_detects_missing_timeout_and_repairs_only_artifact():
     findings = workflowtrim_adapter.detect(NO_TIMEOUT)
     assert any(f["smell_id"] == "S1" and f["line"] == 4 for f in findings)
-    repaired = workflowtrim_adapter.repair(NO_TIMEOUT)
-    assert repaired is not None and "    timeout-minutes: 10\n" in repaired
+    assert workflowtrim_adapter.repair(NO_TIMEOUT) is None
+    repaired = workflowtrim_adapter.repair(WITH_ARTIFACT)
+    assert repaired and "retention-days: 7" in repaired and "timeout-minutes:" not in repaired
     assert workflowtrim_adapter.repair(CLEAN) is None
+
+
+def test_long_running_job_has_a_recommendation_without_a_timeout_patch():
+    result = analyze.analyze(NO_TIMEOUT.replace("echo hi", "sleep 720"))
+    assert not result["diff"] and result["repaired_yaml"] is None
+    assert any(f["smell_id"] == "S1" and "successful" in f["message"] for f in result["smells"])
+
+
+@pytest.mark.parametrize("minutes", [5, 30, 120])
+def test_artifact_repair_preserves_explicit_timeout(minutes):
+    original = WITH_ARTIFACT.replace("    steps:", f"    timeout-minutes: {minutes}\n    steps:")
+    repaired = workflowtrim_adapter.repair(original)
+    assert repaired and "retention-days: 7" in repaired
+    assert analyze.parse_yaml(repaired)["jobs"]["test"]["timeout-minutes"] == minutes
 
 
 def test_explain_without_findings_skips_llm(monkeypatch):
@@ -153,10 +175,11 @@ def client(monkeypatch):
 def test_post_analyze_returns_tools_explanation_and_sources(client, monkeypatch):
     FakeGemini(monkeypatch, answer="The job has no timeout [1].")
     FakeWorkflowTrim(monkeypatch)
-    r = client.post("/analyze", json={"yaml_text": NO_TIMEOUT})
+    r = client.post("/analyze", json={"yaml_text": WITH_ARTIFACT})
     assert r.status_code == 200
     body = r.json()
-    assert body["smells"][0]["smell_id"] == "missing-timeout" and "+    timeout-minutes: 10" in body["diff"]
+    assert body["smells"][0]["smell_id"] == "missing-timeout" and "+          retention-days: 7" in body["diff"]
+    assert "timeout-minutes:" not in body["diff"]
     assert body["explanation"] == "The job has no timeout [1]." and body["citation_ok"] is True
     assert body["sources"][0]["n"] == 1
 
@@ -170,10 +193,10 @@ def test_post_analyze_invalid_yaml_is_400(client, monkeypatch):
 
 def test_post_analyze_workflowtrim_is_wired(client, monkeypatch):
     FakeGemini(monkeypatch, answer="No repair needed [1].")
-    r = client.post("/analyze", json={"yaml_text": NO_TIMEOUT})
+    r = client.post("/analyze", json={"yaml_text": WITH_ARTIFACT})
     assert r.status_code == 200
     assert any(f["smell_id"] == "S1" for f in r.json()["smells"])
-    assert "+    timeout-minutes: 10" in r.json()["diff"]
+    assert "+          retention-days: 7" in r.json()["diff"] and "timeout-minutes:" not in r.json()["diff"]
 
 
 def test_chat_routes_workflow_to_analysis(client, monkeypatch):

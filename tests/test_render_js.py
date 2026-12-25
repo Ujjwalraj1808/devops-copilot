@@ -73,3 +73,19 @@ def test_diagnosis_card_escapes_the_log_and_shows_the_checks() -> None:
     assert 'data-line="4"' in html and '<div data-n="4" class="hit">' in html
     assert "✓ Evidence is in the log" in html and "✗ Cites a source" in html and "actionlint did not run" in html
     assert "2 secrets were removed" in html and "Copy as GitHub comment" in html
+
+
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [("manual_review", "Manual review required"), ("checked", "Static checks passed"), ("failed", "Not verified")],
+)
+def test_patch_status_in_diagnosis_card(status, label):
+    patch = {
+        "verification_status": status,
+        "warnings": [],
+        "diff": "+ example",
+        "content": "example",
+        "checks": {"yaml": True, "actionlint": True, "zizmor": status != "failed", "new_issues": []},
+    }
+    html = render_card({"title": "Test", "method": "llm", "root_cause": "example", "checks": {}, "patch": patch})
+    assert label in html

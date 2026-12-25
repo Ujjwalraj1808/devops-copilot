@@ -10,14 +10,12 @@ import shutil
 import subprocess
 import sys
 import textwrap
-from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-import yaml
-
 from devops_copilot import chat, gemini, prompts, providers, redact, retrieval
 from devops_copilot import workflowtrim_adapter as workflowtrim
+from devops_copilot.workflow_verification import parse_yaml, verify_workflow_change
 
 EXPLAIN_PROMPT = prompts.WORKFLOW_EXPLAIN
 log = logging.getLogger("devops_copilot")
@@ -37,16 +35,6 @@ def extract_yaml(message: str) -> str | None:
     message = message.replace("\r\n", "\n")
     blocks = [textwrap.dedent(block) for block in FENCE_RE.findall(message)] or [message]
     return next((block for block in blocks if all(key.search(block) for key in WORKFLOW_KEYS_RE)), None)
-
-
-def parse_yaml(text: str) -> dict:
-    try:
-        parsed = yaml.safe_load(text)
-    except yaml.YAMLError as e:
-        raise ValueError(f"Invalid YAML: {e}") from e
-    if not isinstance(parsed, dict):
-        raise ValueError("Invalid YAML: a workflow must be a mapping with `on:` and `jobs:` keys")  # noqa: TRY004
-    return parsed
 
 
 def _run_tool(name: str, *args: str, text: str) -> subprocess.CompletedProcess[str]:
@@ -140,22 +128,6 @@ def lint(text: str) -> dict:
     return {"issues": without_duplicates(issues, security), "security": security, "smells": smells, "tools": tools}
 
 
-def new_findings(before: dict, after: dict) -> list[dict]:
-    """Findings that a change introduced. Line numbers move, so findings are compared by text and count."""
-
-    def key(f: dict) -> tuple:
-        return f["tool"], f.get("rule") or f.get("smell_id"), f["message"]
-
-    known = Counter(key(f) for group in ("issues", "security", "smells") for f in before[group])
-    new = []
-    for group in ("issues", "security", "smells"):
-        for finding in after[group]:
-            known[key(finding)] -= 1
-            if known[key(finding)] < 0:
-                new.append(finding)
-    return new
-
-
 def unified_diff(before: str, after: str, label: str = "repaired") -> str:
     lines = difflib.unified_diff(
         before.splitlines(keepends=True), after.splitlines(keepends=True), "workflow.yml", f"workflow.yml ({label})"
@@ -168,16 +140,26 @@ def analyze(text: str) -> dict:
     text, removed = redact.redact(text, yaml=True)
     parse_yaml(text)
     found = lint(text)
+    note = NO_SAFE_FIX
     try:
         repaired = workflowtrim.repair(text)
-    except TOOL_ERRORS as e:  # the repair checks itself with actionlint, so it needs that tool
+        if repaired:
+            review = verify_workflow_change(text, repaired, lint=lint, original_findings=found, automatic=True)
+            if not review["verified"]:
+                repaired = None
+                note = (
+                    "Manual review required. " + " / ".join(review["warnings"])
+                    if review["verification_status"] == "manual_review"
+                    else "Automatic repair withheld because the proposed change did not pass all checks."
+                )
+    except TOOL_ERRORS as e:
         log.warning("no automatic repair (%s)", type(e).__name__)
         repaired = None
     return {
         **found,
         "repaired_yaml": repaired,
         "diff": unified_diff(text, repaired) if repaired else "",
-        "repair_note": None if repaired else NO_SAFE_FIX,
+        "repair_note": None if repaired else note,
         "redacted": sum(removed.values()),
     }
 

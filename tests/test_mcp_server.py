@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from mcp import Client
-from test_analyze import INVALID, NO_TIMEOUT
+from test_analyze import INVALID, WITH_ARTIFACT
 from test_chat import CHUNKS, FakeGemini, FakeRetriever
 
 from devops_copilot import cli, mcp_server
@@ -57,8 +57,9 @@ def test_diagnose_log_input_errors():
 
 
 def test_analyze_workflow():
-    found = call("analyze_workflow", workflow=NO_TIMEOUT).structured_content
-    assert found["security"] and "+    timeout-minutes: 10" in found["diff"]
+    found = call("analyze_workflow", workflow=WITH_ARTIFACT).structured_content
+    assert found["security"] and "+          retention-days: 7" in found["diff"]
+    assert any(f["smell_id"] == "S1" for f in found["smells"]) and "timeout-minutes:" not in found["diff"]
     assert "Invalid YAML" in error("analyze_workflow", workflow=INVALID)
 
 

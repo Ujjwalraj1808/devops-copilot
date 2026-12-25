@@ -361,14 +361,47 @@
   docs: openid connect id-token write permissions
 
 - id: job-timeout
+  scope: job
   title: The job ran longer than its time limit
   category: resources
   priority: 93
-  match: ['has exceeded the maximum execution time of (?P<limit>[\w ]+?)\.?$', 'The action .+ has timed out after (?P<limit>[\w ]+?)\.?$']
+  match: ['The job\b.* has exceeded the maximum execution time of (?P<limit>[\w ]+?)\.?$']
   cause: The step was still running after {limit}, and GitHub stopped it. A process may be waiting for input or for a service that never answers.
   fix: Look at the last output before the stop to see what was waiting. Raise `timeout-minutes` only if the work really needs longer.
   verify: Compare the duration with an earlier successful run.
   docs: timeout-minutes jobs steps
+
+- id: action-timeout
+  title: The action reached its time limit
+  category: resources
+  priority: 93
+  match: ['The action .+ has timed out after (?P<limit>[\w ]+?)\.?$']
+  cause: GitHub stopped the action after {limit}.
+  fix: Check the action's last output for blocked work and compare its duration with successful runs.
+  verify: Run the action again and confirm it completes within its limit.
+  docs: timeout-minutes jobs steps
+
+- id: runner-lost
+  scope: job
+  title: GitHub lost contact with the runner
+  category: resources
+  priority: 93
+  match: ['^(?:##\[error\])?The (?:self-hosted |hosted )?runner\b.* lost communication with the server\b']
+  cause: The runner stopped communicating with GitHub during this job. The log does not establish why.
+  fix: Check the runner service and its diagnostic logs at the interruption time.
+  verify: Confirm the runner is online and a retry completes.
+  docs: monitoring troubleshooting self-hosted runners
+
+- id: service-container
+  scope: job
+  title: Container initialization failed
+  category: docker
+  priority: 90
+  match: ['^(?:##\[error\])?Failed to initialize containers\. One or more containers failed to start\.?$', '^(?:##\[error\])?Failed to initialize service container\b']
+  cause: A required container failed to start during job setup.
+  fix: Inspect the container startup output and health check in the initialization logs.
+  verify: Confirm the containers become ready before the first step.
+  docs: service containers health checks
 
 - id: network-failure
   title: A network request failed

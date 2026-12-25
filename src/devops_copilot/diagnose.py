@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from devops_copilot import analyze, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
+from devops_copilot.workflow_verification import verify_workflow_change
 
 log = logging.getLogger("devops_copilot")
 
@@ -62,6 +63,7 @@ class Line:
     text: str  # without timestamp and colour codes
     step: str | None = None
     time: str = ""
+    job: str = ""
 
 
 @dataclass
@@ -96,7 +98,7 @@ def parse(text: str) -> list[Line]:
             continue
         number += 1
         if m := CLI_LINE_RE.match(raw):
-            lines.append(Line(number, m[4], m[2] if m[2] != "UNKNOWN STEP" else step, m[3][:19]))
+            lines.append(Line(number, m[4], m[2] if m[2] != "UNKNOWN STEP" else step, m[3][:19], m[1]))
             continue
         time, body = "", raw
         if m := TIME_RE.match(raw):
@@ -111,20 +113,40 @@ def parse(text: str) -> list[Line]:
 
 def _step_range(lines: list[Line], request: Request) -> range | None:
     """Lines of the failing step: known from the API, else the step of the first error marker."""
+    marker = None
     if request.step:
         named = [i for i, line in enumerate(lines) if line.step == request.step]
-        if not named and request.step_started and request.step_completed:  # a step with its own name
+        if request.step_started and request.step_completed:
             since, until = request.step_started[:19], request.step_completed[:19]
-            named = [i for i, line in enumerate(lines) if line.time and since <= line.time <= until]
+            timed = [i for i, line in enumerate(lines) if line.time and since <= line.time <= until]
+            if timed and not named:  # the API knows a custom step name
+                return range(timed[0], timed[-1] + 1)
+            named = [i for i in named if since <= lines[i].time <= until] or named
         if named:
-            return range(named[0], named[-1] + 1)
-    marker = next((i for i, line in enumerate(lines) if STEP_ERROR_RE.match(line.text)), None)
+            marker = named[-1]
+    if marker is None:
+        marker = next((i for i, line in enumerate(lines) if STEP_ERROR_RE.match(line.text)), None)
     if marker is None:
         return None
     start = marker
-    while start > 0 and lines[start - 1].step == lines[marker].step:
+    while start > 0 and lines[start - 1].step == lines[marker].step and lines[start - 1].job == lines[marker].job:
+        if lines[start].text.startswith("##[group]Run "):
+            break
         start -= 1
     return range(start, marker + 1)
+
+
+def _job_range(lines: list[Line], step: range | None) -> range:
+    """A gh run view log can contain multiple contiguous job blocks."""
+    if step is None or not lines[step.start].job:
+        return range(len(lines))
+    job = lines[step.start].job
+    start, stop = step.start, step.stop
+    while start and lines[start - 1].job == job:
+        start -= 1
+    while stop < len(lines) and lines[stop].job == job:
+        stop += 1
+    return range(start, stop)
 
 
 def _first_error(lines: list[Line], region: range) -> int | None:
@@ -170,7 +192,9 @@ def _excerpt(lines: list[Line], centers: list[int], region: range) -> list[int]:
     """Indexes of the lines shown to the user and the LLM: around each center, then the end of the failing step."""
     wanted: dict[int, None] = {}
     for c in centers:
-        wanted.update(dict.fromkeys(range(max(c - EXCERPT_BEFORE, 0), min(c + EXCERPT_AFTER + 1, len(lines)))))
+        wanted.update(
+            dict.fromkeys(range(max(c - EXCERPT_BEFORE, region.start), min(c + EXCERPT_AFTER + 1, region.stop)))
+        )
     wanted.update(dict.fromkeys(range(max(region.stop - EXCERPT_BEFORE, region.start), region.stop)))
     kept: list[int] = []
     chars = 0
@@ -268,59 +292,15 @@ def verify_evidence(quotes: Any, shown: list[Line]) -> list[dict]:
     return list(found.values())[:MAX_EVIDENCE]
 
 
-def _job_steps(workflow: dict) -> dict[str, int]:
-    jobs = workflow.get("jobs")
-    if not isinstance(jobs, dict):
-        return {}
-    return {str(name): len(job.get("steps") or []) if isinstance(job, dict) else 0 for name, job in jobs.items()}
-
-
-USES_RE = re.compile(r"^\s*-?\s*uses:\s*[\"']?([^\s\"'@#]+)", re.MULTILINE)
-SECRET_RE = re.compile(r"secrets(?:\.|\[['\"])([\w-]+)")
-LINK_RE = re.compile(r"https?://[^\s\"'`)]+")
-GRANT_RE = re.compile(r"^\s*([\w-]+):\s*(write(?:-all)?)\s*(?:#.*)?$|^\s*(permissions):\s*(write-all)", re.MULTILINE)
-
-
 def check_patch(original: str, patched: str) -> dict:
-    """Run the linters on a proposed workflow and list everything new in it that deserves a second look."""
-    checks: dict[str, Any] = {"yaml": False, "actionlint": None, "zizmor": None, "workflowtrim": None, "new_issues": []}
-    warnings: list[str] = []
+    """Keep the CLI and web patch fields common across all verification outcomes."""
     patched = patched.replace("\r\n", "\n").strip("\n") + "\n"
-    result = {
+    return {
         "label": "AI suggestion",
         "content": patched,
         "diff": analyze.unified_diff(original, patched, "AI suggestion"),
-        "checks": checks,
-        "warnings": warnings,
-        "verified": False,
+        **verify_workflow_change(original, patched, lint=analyze.lint),
     }
-    try:
-        after = analyze.parse_yaml(patched)
-    except ValueError as e:
-        checks["new_issues"].append({"tool": "yaml", "line": 1, "message": str(e)[:300]})
-        return result
-    checks["yaml"] = True
-    linted = analyze.lint(patched)
-    checks["new_issues"] = analyze.new_findings(analyze.lint(original), linted)
-    bad = {issue["tool"] for issue in checks["new_issues"]}
-    for tool in ("actionlint", "zizmor", "workflowtrim"):
-        checks[tool] = tool not in bad if linted["tools"][tool] == "ok" else None
-    try:
-        before_steps, after_steps = _job_steps(analyze.parse_yaml(original)), _job_steps(after)
-        for name, count in before_steps.items():
-            if after_steps.get(name, -1) < count:
-                warnings.append(f"removes steps from job {name}" if name in after_steps else f"removes job {name}")
-    except ValueError:
-        pass  # the original was not valid YAML, which may be the very failure
-    for pattern, what in ((USES_RE, "action"), (SECRET_RE, "secret"), (LINK_RE, "link")):
-        new = sorted(set(pattern.findall(patched)) - set(pattern.findall(original)))
-        warnings += [f"adds {what} {item}" for item in new]
-    grants = {next(filter(None, g)) for g in GRANT_RE.findall(patched)} - {
-        next(filter(None, g)) for g in GRANT_RE.findall(original)
-    }
-    warnings += [f"grants write access: {g}" for g in sorted(grants)]
-    result["verified"] = bool(checks["yaml"] and checks["actionlint"] and checks["zizmor"])
-    return result
 
 
 # --- the pipeline ---
@@ -339,9 +319,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     step = _step_range(lines, request)
     region = step or range(len(lines))
     first = _first_error(lines, region)
-    if first is None and step:
-        first = _first_error(lines, range(len(lines)))
-    match = known_failures.find([line.text for line in lines], step)
+    match = known_failures.find([line.text for line in lines], step, job=_job_range(lines, step))
     centers = [
         i
         for i in dict.fromkeys([match.line if match else None, first, *(match.related if match else ())])
@@ -507,11 +485,11 @@ def to_markdown(result: dict) -> str:
     patch = result["patch"]
     if patch:
         fence = _fence(patch["diff"])
-        state = (
-            "passes YAML parsing, actionlint and zizmor without new findings"
-            if patch["verified"]
-            else "**not verified**"
-        )
+        state = {
+            "checked": "Static checks passed (YAML, actionlint and zizmor). Execution has not been tested.",
+            "manual_review": "**Manual review required**",
+            "failed": "**Not verified**",
+        }[patch["verification_status"]]
         out += [
             f"**Suggested workflow change** (AI suggestion, {state})",
             f"{fence}diff",
@@ -519,7 +497,12 @@ def to_markdown(result: dict) -> str:
             fence,
             "",
         ]
-        out += [f"- Check this: {w}" for w in patch["warnings"]] + ([""] if patch["warnings"] else [])
+        if patch["verification_status"] == "manual_review":
+            labels = {True: "pass (no new findings)", False: "new findings", None: "unavailable"}
+            out += [" · ".join(f"{tool}: {labels[patch['checks'][tool]]}" for tool in ("actionlint", "zizmor")), ""]
+        out += [f"- Check this: {_no_mentions(w)}" for w in patch["warnings"]] + ([""] if patch["warnings"] else [])
+        for issue in patch["checks"]["new_issues"]:
+            out.append(f"- {issue['tool']} line {issue['line']}: {_no_mentions(issue['message'])}")
     if result["verify"]:
         out += [f"**How to verify:** {_no_mentions(result['verify'])}", ""]
     if result["sources"]:

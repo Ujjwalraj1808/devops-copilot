@@ -28,6 +28,7 @@ class KnownFailure:
     fix: str
     verify: str
     docs: str
+    scope: str = "step"
 
 
 @dataclass(frozen=True)
@@ -49,10 +50,14 @@ def _patterns(entry: dict, key: str) -> tuple[re.Pattern[str], ...]:
 @cache
 def load() -> tuple[KnownFailure, ...]:
     entries = yaml.safe_load(DATA_FILE.read_text(encoding="utf-8"))
+    for entry in entries:
+        if entry.get("scope", "step") not in ("step", "job"):
+            raise ValueError(f"Unknown scope for {entry['id']}")
     return tuple(
         KnownFailure(
             **{k: str(e[k]).strip() for k in ("id", "title", "category", "cause", "fix", "verify", "docs")},
             priority=int(e["priority"]),
+            scope=e.get("scope", "step"),
             match=_patterns(e, "match"),
             also=_patterns(e, "also"),
             requires=_patterns(e, "requires"),
@@ -66,22 +71,26 @@ def _clean_value(value: str) -> str:
     return re.sub(r"[`\"'$;|&<>\\\r\n]", "", value)[:120].strip()
 
 
-def find(lines: Sequence[str], preferred: range | None = None) -> Match | None:
-    """The most specific known failure. Lines of the failing step (`preferred`) win over the rest of the log."""
+def find(lines: Sequence[str], preferred: range | None = None, *, job: range | None = None) -> Match | None:
+    """Search the failed step first. Only explicit job annotations may explain a failure outside it."""
     texts = [line[:MAX_LINE_CHARS] for line in lines]
-    for region in ([preferred] if preferred else []) + [range(len(texts))]:
+    whole = job if job is not None else range(len(texts))
+    regions = [(whole, False)] if preferred is None else [(preferred, False), (whole, True)]
+    for region, job_only in regions:
         best: tuple[int, int, KnownFailure, re.Match[str]] | None = None
         for failure in load():
+            if job_only and failure.scope != "job":
+                continue
             if best and failure.priority < best[0]:
                 continue
-            if any(not any(p.search(t) for t in texts) for p in failure.requires):
+            if any(not any(p.search(texts[i]) for i in region) for p in failure.requires):
                 continue
             hit = next(((i, m) for i in region for p in failure.match if (m := p.search(texts[i]))), None)
             if hit and (best is None or (failure.priority, -hit[0]) > (best[0], -best[1])):
                 best = (failure.priority, hit[0], failure, hit[1])
         if best:
             _, index, failure, m = best
-            near = range(max(index - 5, 0), min(index + RELATED_WITHIN, len(texts)))
+            near = range(max(index - 5, region.start), min(index + RELATED_WITHIN, region.stop))
             related = [i for i in near if i != index and any(p.search(texts[i]) for p in failure.also)]
             values = {k: _clean_value(v) for k, v in m.groupdict().items() if v}
             return Match(failure, index, tuple(related[:MAX_RELATED]), values)

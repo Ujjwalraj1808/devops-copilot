@@ -56,18 +56,23 @@ Paste a log, upload a `.log` file or give the URL of an Actions run. The steps a
 1. Tokens, passwords and keys are redacted before the log is stored or sent anywhere. The same happens to every chat
    message, pasted workflow and uploaded file, and you are told how many were removed.
 2. Code finds the failing step and the first real error, and keeps the line numbers of the original log.
-3. The log is matched against 34 known failures in [known_failures.yaml](src/devops_copilot/known_failures.yaml).
+3. [Known failure rules](src/devops_copilot/known_failures.yaml) search the failing step when identified. Only rules
+   explicitly marked `scope: job` can also match job annotations outside that step.
 4. An LLM, if there is one, gets the relevant part of the log and the matching documentation.
 5. Code checks the answer. Quoted lines must be in the log and cited sources must exist, otherwise the rules' result is
    shown. A changed workflow must parse and must not add actionlint or zizmor findings to count as verified.
 
-When the log does not show the cause, the answer is "not enough evidence". Verified means that the linters pass; it does
-not mean that the next run will succeed.
+When the log does not show the cause, the answer is "not enough evidence". A suggested patch includes
+`verification_status`. Only `checked` sets `verified` to true. This means YAML parsed, both linters ran on both
+versions without new findings and no review warning was raised. It does not predict the next run.
+Changes to commands, conditions, error handling, dependencies, permissions or actions can require `manual_review`.
+New secret references also require review. Inspect the individual lint findings even when review is required.
+Invalid YAML, unavailable required checks or a failed lint comparison without review warnings give `failed`.
 
 ### Check a workflow
 
 Findings come in three groups: errors (actionlint), security (zizmor, offline) and waste
-([WorkflowTrim](#workflowtrim)). WorkflowTrim also proposes safe automatic repairs as a diff.
+([WorkflowTrim](#workflowtrim)). WorkflowTrim also proposes statically checked repairs as a diff.
 
 ### Answer questions
 
@@ -305,13 +310,13 @@ build with a smoke test, and a Trivy scan. `refresh-docs.yml` updates the docs i
 ## WorkflowTrim
 
 `workflowtrim_adapter.py` converts findings from the vendored, MIT-licensed WorkflowTrim detector into the app's API
-shape. The repair path applies WorkflowTrim's YAML, smell-removal, job/step-preservation, and actionlint safety checks
-before it returns a diff. Since the UI has no run-history input for S1, it uses a conservative 10-minute timeout. S4
-(path filters) and S7 (full clone) remain detect-only, as in WorkflowTrim.
+shape. The repair path checks YAML, smell removal and job/step preservation, then compares actionlint and zizmor results
+before it returns a diff. S1 (missing timeout), S4 (path filters) and S7 (full clone) are detect-only.
+Choose a job timeout using recent successful runs. The analyzer has no timing history.
 
 ## Limitations
 
-- The rules know 34 failures. For anything else you need an LLM.
+- The rules know 37 failures. For anything else you need an LLM.
 - All evaluation logs are synthetic, written to match the real messages of each tool. Real logs are longer and messier.
 - Redaction uses patterns. A secret in an unusual format can slip through, so do not paste logs you would not share with
   your AI provider. It covers chat messages, workflows, logs and uploaded files.

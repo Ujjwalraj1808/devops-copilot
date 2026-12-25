@@ -24,6 +24,9 @@ jobs:
       - run: echo hi
         env:
           TOKEN: ${{{{ secrets.TOKEN }}}}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: dist/
 """
 
 
