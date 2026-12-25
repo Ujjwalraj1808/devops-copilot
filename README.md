@@ -303,7 +303,7 @@ keeps what was embedded and rebuilds BM25 to match, so the app works on a partia
 
 ```bash
 uv sync                                       # runtime and dev tools
-uv run pytest -m speed tests/test_redact.py   # growth checks without coverage
+uv run pytest -m speed tests/test_redact.py tests/test_speed_policy.py   # growth checks without coverage
 uv run pytest --cov                           # LLM, embedding and HTTP calls are faked; coverage floor 85%
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run actionlint && uv run zizmor --offline .github action.yml

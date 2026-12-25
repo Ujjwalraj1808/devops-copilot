@@ -1,7 +1,9 @@
 """Secrets never survive redaction; ordinary log text does. Tokens are assembled here so no scanner flags this file."""
 
+import sys
 import time
-from statistics import median
+from math import log2
+from statistics import linear_regression, median
 
 import pytest
 
@@ -89,35 +91,33 @@ def test_redaction_is_stable_and_fast():
     assert SECRETS["github-token"] not in once
 
 
-def assert_growth(small, large):
-    """Doubling input should cost about 2x. Median filters a noisy sample, 4x indicates quadratic work."""
-    ratio = median(large) / median(small)
-    assert ratio < 3, f"Doubling input cost {ratio:.2f}x"
+# Linux runners report thread CPU time at high resolution. Windows CPU ticks are too coarse.
+clock_ns = time.perf_counter_ns if sys.platform == "win32" else time.thread_time_ns
 
 
 def check_growth(text, operation=redact.redact):
-    half = text[: len(text) // 2]
-    samples = ([], [])
-    for order in ((0, 1), (1, 0), (0, 1)):
+    """Fit cost per doubling over four sizes so one noisy pair cannot dominate the estimate."""
+    inputs = [text[-(len(text) // divisor) :] for divisor in (8, 4, 2, 1)]
+    samples: list[list[int]] = [[], [], [], []]
+    for order in ((0, 1, 2, 3), (3, 2, 1, 0), (1, 3, 0, 2)):
         for i in order:
-            value = (half, text)[i]
-            start = time.perf_counter_ns()
-            operation(value)
-            samples[i].append(time.perf_counter_ns() - start)
-    assert_growth(*samples)
+            start = clock_ns()
+            operation(inputs[i])
+            samples[i].append(clock_ns() - start)
+    costs = [median(group) for group in samples]
+    slope, _ = linear_regression(range(len(inputs)), [log2(cost) for cost in costs])
+    ratio = 2**slope
+    assert ratio < 3, f"Doubling input cost {ratio:.2f}x, medians (ns) {costs}"
 
 
 @pytest.mark.speed
-def test_redaction_adversarial_growth():
-    for text in (
-        "a" * 500_000,
-        "token" * 100_000,
-        "password=" * 50_000,
-        "://" * 100_000,
-        "x-" * 200_000 + "token",
-        "=:" * 200_000,
-    ):
-        check_growth(text[:200_000])
+@pytest.mark.parametrize(
+    "text",
+    ["a" * 200_000, "token" * 40_000, "password=" * 22_222, "://" * 66_666, "x-" * 99_998 + "token", "=:" * 100_000],
+    ids=["letters", "token", "password", "scheme", "token-suffix", "separators"],
+)
+def test_redaction_adversarial_growth(text):
+    check_growth(text)
 
 
 # --- a value is harmless only as a whole ---

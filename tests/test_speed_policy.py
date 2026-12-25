@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 
+@pytest.mark.speed
 def test_growth_rejects_quadratic():
     from test_redact import check_growth
 
@@ -22,3 +23,19 @@ def test_speed_runs_separately_from_coverage():
     assert any("-m speed" in cmd and "--cov" not in cmd for cmd in commands)
     assert all("--cov" not in cmd for cmd in commands)
     assert any("pytest --cov" in step.get("run", "") for step in jobs["test"]["steps"])
+
+
+def test_growth_samples_multiple_doublings(monkeypatch):
+    import test_redact
+
+    sizes = []
+    ticks = 0
+
+    def linear(value):
+        nonlocal ticks
+        sizes.append(len(value))
+        ticks += len(value)
+
+    monkeypatch.setattr(test_redact, "clock_ns", lambda: ticks)
+    test_redact.check_growth("a" * 200_000, linear)
+    assert set(sizes) == {25_000, 50_000, 100_000, 200_000}

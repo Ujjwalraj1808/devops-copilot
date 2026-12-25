@@ -41,7 +41,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest -m speed tests/test_redact.py
+      - run: uv run pytest -m speed tests/test_redact.py tests/test_speed_policy.py
 
   test:
     runs-on: ubuntu-latest
