@@ -51,6 +51,12 @@ the page says that the index is missing; see [Docs index](#docs-index).
 
 ### Diagnose a failure
 
+The CLI can show up to 30 redacted lines from a repository-relative source location in the log.
+It reads the current Git checkout after diagnosis, so the model never gets this preview.
+The checkout may differ from the failed revision. Use `--no-source` for untrusted logs or shared output.
+Only ordinary UTF-8 source files up to 512 KiB are eligible. Absolute paths, hidden files, links
+and sensitive filenames are excluded. Review output before sharing because redaction is heuristic.
+
 Paste a log, upload a `.log` file or give the URL of an Actions run. The steps are:
 
 1. Tokens, passwords and keys are redacted before the log is stored or sent anywhere. The same happens to every chat
