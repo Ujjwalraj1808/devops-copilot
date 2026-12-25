@@ -56,7 +56,8 @@ Paste a log, upload a `.log` file or give the URL of an Actions run. The steps a
 1. Tokens, passwords and keys are redacted before the log is stored or sent anywhere. The same happens to every chat
    message, pasted workflow and uploaded file, and you are told how many were removed.
 2. Code finds the failing step and the first real error, and keeps the line numbers of the original log.
-3. The log is matched against 34 known failures in [known_failures.yaml](src/devops_copilot/known_failures.yaml).
+3. [Known failure rules](src/devops_copilot/known_failures.yaml) search the failing step when identified. Only rules
+   explicitly marked `scope: job` can also match job annotations outside that step.
 4. An LLM, if there is one, gets the relevant part of the log and the matching documentation.
 5. Code checks the answer. Quoted lines must be in the log and cited sources must exist, otherwise the rules' result is
    shown. A changed workflow must parse and must not add actionlint or zizmor findings to count as verified.
@@ -311,7 +312,7 @@ before it returns a diff. Since the UI has no run-history input for S1, it uses 
 
 ## Limitations
 
-- The rules know 34 failures. For anything else you need an LLM.
+- The rules know 37 failures. For anything else you need an LLM.
 - All evaluation logs are synthetic, written to match the real messages of each tool. Real logs are longer and messier.
 - Redaction uses patterns. A secret in an unusual format can slip through, so do not paste logs you would not share with
   your AI provider. It covers chat messages, workflows, logs and uploaded files.

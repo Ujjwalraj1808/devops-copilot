@@ -42,6 +42,15 @@ def test_diagnose_stdin_as_json_and_utf16(capsys, monkeypatch):
     assert result["status"] == "diagnosed" and result["source"] == {"kind": "file", "name": "stdin"}
 
 
+@pytest.mark.parametrize("source", ["file", "stdin"])
+def test_recovered_failure_abstains(capsys, monkeypatch, source):
+    path = ROOT / "tests/fixtures/regressions/10-node.log"
+    stdin(monkeypatch, path.read_bytes())
+    assert cli.main(["diagnose", str(path) if source == "file" else "-", "--no-llm", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "not_enough_evidence" and result["first_error"]["line"] == 19
+
+
 def test_diagnose_exit_codes(capsys, monkeypatch, tmp_path):
     stdin(monkeypatch, b"all good\n")
     assert cli.main(["diagnose", "-", "--no-llm"]) == 1

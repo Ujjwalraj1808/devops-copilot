@@ -62,6 +62,7 @@ class Line:
     text: str  # without timestamp and colour codes
     step: str | None = None
     time: str = ""
+    job: str = ""
 
 
 @dataclass
@@ -96,7 +97,7 @@ def parse(text: str) -> list[Line]:
             continue
         number += 1
         if m := CLI_LINE_RE.match(raw):
-            lines.append(Line(number, m[4], m[2] if m[2] != "UNKNOWN STEP" else step, m[3][:19]))
+            lines.append(Line(number, m[4], m[2] if m[2] != "UNKNOWN STEP" else step, m[3][:19], m[1]))
             continue
         time, body = "", raw
         if m := TIME_RE.match(raw):
@@ -111,20 +112,40 @@ def parse(text: str) -> list[Line]:
 
 def _step_range(lines: list[Line], request: Request) -> range | None:
     """Lines of the failing step: known from the API, else the step of the first error marker."""
+    marker = None
     if request.step:
         named = [i for i, line in enumerate(lines) if line.step == request.step]
-        if not named and request.step_started and request.step_completed:  # a step with its own name
+        if request.step_started and request.step_completed:
             since, until = request.step_started[:19], request.step_completed[:19]
-            named = [i for i, line in enumerate(lines) if line.time and since <= line.time <= until]
+            timed = [i for i, line in enumerate(lines) if line.time and since <= line.time <= until]
+            if timed and not named:  # the API knows a custom step name
+                return range(timed[0], timed[-1] + 1)
+            named = [i for i in named if since <= lines[i].time <= until] or named
         if named:
-            return range(named[0], named[-1] + 1)
-    marker = next((i for i, line in enumerate(lines) if STEP_ERROR_RE.match(line.text)), None)
+            marker = named[-1]
+    if marker is None:
+        marker = next((i for i, line in enumerate(lines) if STEP_ERROR_RE.match(line.text)), None)
     if marker is None:
         return None
     start = marker
-    while start > 0 and lines[start - 1].step == lines[marker].step:
+    while start > 0 and lines[start - 1].step == lines[marker].step and lines[start - 1].job == lines[marker].job:
+        if lines[start].text.startswith("##[group]Run "):
+            break
         start -= 1
     return range(start, marker + 1)
+
+
+def _job_range(lines: list[Line], step: range | None) -> range:
+    """A gh run view log can contain multiple contiguous job blocks."""
+    if step is None or not lines[step.start].job:
+        return range(len(lines))
+    job = lines[step.start].job
+    start, stop = step.start, step.stop
+    while start and lines[start - 1].job == job:
+        start -= 1
+    while stop < len(lines) and lines[stop].job == job:
+        stop += 1
+    return range(start, stop)
 
 
 def _first_error(lines: list[Line], region: range) -> int | None:
@@ -170,7 +191,9 @@ def _excerpt(lines: list[Line], centers: list[int], region: range) -> list[int]:
     """Indexes of the lines shown to the user and the LLM: around each center, then the end of the failing step."""
     wanted: dict[int, None] = {}
     for c in centers:
-        wanted.update(dict.fromkeys(range(max(c - EXCERPT_BEFORE, 0), min(c + EXCERPT_AFTER + 1, len(lines)))))
+        wanted.update(
+            dict.fromkeys(range(max(c - EXCERPT_BEFORE, region.start), min(c + EXCERPT_AFTER + 1, region.stop)))
+        )
     wanted.update(dict.fromkeys(range(max(region.stop - EXCERPT_BEFORE, region.start), region.stop)))
     kept: list[int] = []
     chars = 0
@@ -339,9 +362,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     step = _step_range(lines, request)
     region = step or range(len(lines))
     first = _first_error(lines, region)
-    if first is None and step:
-        first = _first_error(lines, range(len(lines)))
-    match = known_failures.find([line.text for line in lines], step)
+    match = known_failures.find([line.text for line in lines], step, job=_job_range(lines, step))
     centers = [
         i
         for i in dict.fromkeys([match.line if match else None, first, *(match.related if match else ())])
