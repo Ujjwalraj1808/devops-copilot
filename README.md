@@ -68,7 +68,7 @@ not mean that the next run will succeed.
 ### Check a workflow
 
 Findings come in three groups: errors (actionlint), security (zizmor, offline) and waste
-([WorkflowTrim](#workflowtrim)). WorkflowTrim also proposes safe automatic repairs as a diff.
+([WorkflowTrim](#workflowtrim)). WorkflowTrim also proposes statically checked repairs as a diff.
 
 ### Answer questions
 
@@ -306,7 +306,7 @@ build with a smoke test, and a Trivy scan. `refresh-docs.yml` updates the docs i
 ## WorkflowTrim
 
 `workflowtrim_adapter.py` converts findings from the vendored, MIT-licensed WorkflowTrim detector into the app's API
-shape. The repair path applies WorkflowTrim's YAML, smell-removal, job/step-preservation, and actionlint safety checks
+shape. The repair path checks YAML, smell removal and job/step preservation, then compares actionlint and zizmor results
 before it returns a diff. S1 (missing timeout), S4 (path filters) and S7 (full clone) are detect-only.
 Choose a job timeout using recent successful runs. The analyzer has no timing history.
 

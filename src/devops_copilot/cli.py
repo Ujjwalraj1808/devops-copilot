@@ -138,7 +138,9 @@ def format_analysis(result: dict) -> str:
     if len(out) == 1:
         out.append("no findings")
     if result["diff"]:
-        out += ["Safe automatic repair:", result["diff"].rstrip("\n")]
+        out += ["Proposed repair (static checks passed):", result["diff"].rstrip("\n")]
+    elif result.get("repair_note") and result["repair_note"] != analyze.NO_SAFE_FIX:
+        out.append(result["repair_note"])
     if result.get("explanation"):
         out += ["AI explanation:", result["explanation"]]
     return diagnose.CONTROL_RE.sub("", "\n".join(out)) + "\n"

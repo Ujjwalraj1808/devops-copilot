@@ -34,9 +34,9 @@ def detect(yaml_text: str) -> list[dict]:
 
 
 def repair(yaml_text: str) -> str | None:
-    """Without run history, S1 remains a recommendation and cannot change a job's timeout."""
+    """Propose a structurally checked candidate. The caller lints both versions before publication."""
     repaired, applied = workflowtrim_repair.repair(yaml_text, timeout=None)
     if not applied or repaired == yaml_text:
         return None
-    checks = workflowtrim_repair.check(yaml_text, repaired, applied)
+    checks = workflowtrim_repair.check_structure(yaml_text, repaired, applied)
     return repaired if all(checks.values()) else None

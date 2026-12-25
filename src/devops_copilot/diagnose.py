@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from devops_copilot import analyze, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
+from devops_copilot.workflow_verification import verify_workflow_change
 
 log = logging.getLogger("devops_copilot")
 
@@ -291,59 +292,15 @@ def verify_evidence(quotes: Any, shown: list[Line]) -> list[dict]:
     return list(found.values())[:MAX_EVIDENCE]
 
 
-def _job_steps(workflow: dict) -> dict[str, int]:
-    jobs = workflow.get("jobs")
-    if not isinstance(jobs, dict):
-        return {}
-    return {str(name): len(job.get("steps") or []) if isinstance(job, dict) else 0 for name, job in jobs.items()}
-
-
-USES_RE = re.compile(r"^\s*-?\s*uses:\s*[\"']?([^\s\"'@#]+)", re.MULTILINE)
-SECRET_RE = re.compile(r"secrets(?:\.|\[['\"])([\w-]+)")
-LINK_RE = re.compile(r"https?://[^\s\"'`)]+")
-GRANT_RE = re.compile(r"^\s*([\w-]+):\s*(write(?:-all)?)\s*(?:#.*)?$|^\s*(permissions):\s*(write-all)", re.MULTILINE)
-
-
 def check_patch(original: str, patched: str) -> dict:
-    """Run the linters on a proposed workflow and list everything new in it that deserves a second look."""
-    checks: dict[str, Any] = {"yaml": False, "actionlint": None, "zizmor": None, "workflowtrim": None, "new_issues": []}
-    warnings: list[str] = []
+    """Keep the CLI and web patch fields common across all verification outcomes."""
     patched = patched.replace("\r\n", "\n").strip("\n") + "\n"
-    result = {
+    return {
         "label": "AI suggestion",
         "content": patched,
         "diff": analyze.unified_diff(original, patched, "AI suggestion"),
-        "checks": checks,
-        "warnings": warnings,
-        "verified": False,
+        **verify_workflow_change(original, patched, lint=analyze.lint),
     }
-    try:
-        after = analyze.parse_yaml(patched)
-    except ValueError as e:
-        checks["new_issues"].append({"tool": "yaml", "line": 1, "message": str(e)[:300]})
-        return result
-    checks["yaml"] = True
-    linted = analyze.lint(patched)
-    checks["new_issues"] = analyze.new_findings(analyze.lint(original), linted)
-    bad = {issue["tool"] for issue in checks["new_issues"]}
-    for tool in ("actionlint", "zizmor", "workflowtrim"):
-        checks[tool] = tool not in bad if linted["tools"][tool] == "ok" else None
-    try:
-        before_steps, after_steps = _job_steps(analyze.parse_yaml(original)), _job_steps(after)
-        for name, count in before_steps.items():
-            if after_steps.get(name, -1) < count:
-                warnings.append(f"removes steps from job {name}" if name in after_steps else f"removes job {name}")
-    except ValueError:
-        pass  # the original was not valid YAML, which may be the very failure
-    for pattern, what in ((USES_RE, "action"), (SECRET_RE, "secret"), (LINK_RE, "link")):
-        new = sorted(set(pattern.findall(patched)) - set(pattern.findall(original)))
-        warnings += [f"adds {what} {item}" for item in new]
-    grants = {next(filter(None, g)) for g in GRANT_RE.findall(patched)} - {
-        next(filter(None, g)) for g in GRANT_RE.findall(original)
-    }
-    warnings += [f"grants write access: {g}" for g in sorted(grants)]
-    result["verified"] = bool(checks["yaml"] and checks["actionlint"] and checks["zizmor"])
-    return result
 
 
 # --- the pipeline ---

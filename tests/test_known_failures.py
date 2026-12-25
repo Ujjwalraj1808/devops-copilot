@@ -99,7 +99,7 @@ def test_job_scope_is_explicit_and_action_timeout_is_local():
     }
     lines = ["The action cache has timed out after 5 minutes.", "unknown failure"]
     assert known_failures.find(lines, range(1, 2)) is None
-    assert known_failures.find(lines, range(0, 1)) is not None
+    assert known_failures.find(lines, range(1)) is not None
 
 
 def test_other_jobs_cannot_supply_job_annotations():

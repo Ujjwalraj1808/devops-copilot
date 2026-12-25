@@ -464,6 +464,14 @@ def actionlint_errors(text):
 def check(original, fixed, applied):
     """RQ3 safety checks: parses, repaired smells are gone, jobs/steps unchanged,
     and the repair adds no actionlint error that the original did not already have."""
+    return {
+        **check_structure(original, fixed, applied),
+        "no_new_actionlint_errors": not (actionlint_errors(fixed) - actionlint_errors(original)),
+    }
+
+
+def check_structure(original, fixed, applied):
+    """Reuse the structural checks when the caller already runs actionlint on both versions."""
     try:
         pyyaml.safe_load(fixed)
         parses = True
@@ -477,5 +485,4 @@ def check(original, fixed, applied):
         "parses": parses,
         "smells_removed": parses and not still_there,
         "steps_unchanged": parses and _skeleton(original) == _skeleton(fixed),
-        "no_new_actionlint_errors": not (actionlint_errors(fixed) - actionlint_errors(original)),
     }
