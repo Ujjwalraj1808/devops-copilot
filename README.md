@@ -307,8 +307,8 @@ build with a smoke test, and a Trivy scan. `refresh-docs.yml` updates the docs i
 
 `workflowtrim_adapter.py` converts findings from the vendored, MIT-licensed WorkflowTrim detector into the app's API
 shape. The repair path applies WorkflowTrim's YAML, smell-removal, job/step-preservation, and actionlint safety checks
-before it returns a diff. Since the UI has no run-history input for S1, it uses a conservative 10-minute timeout. S4
-(path filters) and S7 (full clone) remain detect-only, as in WorkflowTrim.
+before it returns a diff. S1 (missing timeout), S4 (path filters) and S7 (full clone) are detect-only.
+Choose a job timeout using recent successful runs. The analyzer has no timing history.
 
 ## Limitations
 

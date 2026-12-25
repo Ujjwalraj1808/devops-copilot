@@ -320,6 +320,9 @@ jobs:
             {BEGIN}
             {BODY}
             {END}
+      - uses: actions/upload-artifact@v4
+        with:
+          path: dist/
 """
 
 
