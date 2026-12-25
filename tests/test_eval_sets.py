@@ -95,3 +95,23 @@ def test_v2_trace_has_no_race_or_go_match():
     result = {"status": "diagnosed", "title": "Trace", "root_cause": "A missing file", "evidence": []}
     assert run_failures.score(case, result)["incorrect"]
     assert run_failures.score(case, result, version=1)["correct"]
+
+
+@pytest.mark.parametrize("case_id", ["script-permission-denied", "k8s-crash-loop"])
+def test_v2_dev_diagnoses_use_complete_words(case_id):
+    case = next(c for c in CASES if c["set"] == "dev" and c["id"] == case_id)
+    row = run_failures.run([case], use_llm=False)[0]
+    assert row["correct"], (row["title"], row["partial"], row["incorrect"])
+
+
+@pytest.mark.parametrize("verb", ["exited", "restarts"])
+def test_v2_crash_loop_verbs(verb):
+    case = next(c for c in CASES if c["set"] == "dev" and c["id"] == "k8s-crash-loop")
+    result = {
+        "status": "diagnosed",
+        "title": f"Container {verb}",
+        "root_cause": "",
+        "failing_step": None,
+        "evidence": [],
+    }
+    assert run_failures.score(case, result)["correct"]
