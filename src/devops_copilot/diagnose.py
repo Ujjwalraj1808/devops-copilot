@@ -556,11 +556,17 @@ def _ask_llm(
         stats["llm_rejected"] = True
         result["notice"] = BAD_LLM_NOTICE
         return
+
     # Workflow YAML and Markdown code can contain numeric arrays. Only validate prose references.
+    def prose(field: str) -> str:
+        text = chat.strip_code(str(reply.get(field) or ""))
+        # A plain Node matrix can occur outside Markdown. Keep subsequent source numbers.
+        return re.sub(r"\bnode:[ \t]*\[\s*\d+(?:\s*,\s*\d+)+\s*\]", "", text, flags=re.IGNORECASE)
+
     references = [
         n.strip()
         for field in ("title", "root_cause", "fix", "verify", "missing")
-        for group in re.findall(r"(?<!\w)\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", chat.strip_code(str(reply.get(field) or "")))
+        for group in re.findall(r"(?<!\w)\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", prose(field))
         for n in group.split(",")
     ]
     allowed = {str(source["n"]) for source in result["sources"]}
