@@ -419,17 +419,25 @@ def _ask_llm(
         stats["llm_rejected"] = True
         result["notice"] = BAD_LLM_NOTICE
         return
+    # Validate all model prose before mutating any result field or linting a suggested patch.
+    references = [
+        n.strip()
+        for field in ("title", "root_cause", "fix", "verify", "missing", "patched_workflow")
+        for group in re.findall(r"\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", str(reply.get(field) or ""))
+        for n in group.split(",")
+    ]
+    allowed = {str(source["n"]) for source in result["sources"]}
+    if any(n not in allowed for n in references):
+        stats["llm_rejected"] = True
+        result["notice"] = BAD_LLM_NOTICE
+        result["checks"]["citations"] = False
+        return
     if reply.get("enough_evidence") is False:
         if result["status"] != "diagnosed" and reply.get("missing"):
             result["fix"] = str(reply["missing"])[:2000]
             result["method"] = "rules+llm"
         return
     confidence = str(reply.get("confidence")).lower()
-    numbers = [
-        int(n)
-        for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", f"{cause} {reply.get('fix')}")
-        for n in group.split(",")
-    ]
     result.update(
         status="diagnosed",
         method="rules+llm" if match else "llm",
@@ -442,7 +450,7 @@ def _ask_llm(
     )
     result["checks"] = {
         "evidence": True,
-        "citations": all(1 <= n <= len(chunks) for n in numbers) if numbers else None,
+        "citations": True if references else None,
     }
     patched = reply.get("patched_workflow")
     if (

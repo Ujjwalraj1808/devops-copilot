@@ -338,3 +338,25 @@ def test_pasted_error_with_its_workflow_is_diagnosed_not_reviewed(client, monkey
     assert done["route"] == "diagnose" and "<workflow>\non: push" in llm.prompts[0]
     only_workflow = client.post("/chat", json={"session_id": "d5", "message": f"```yaml\n{WORKFLOW}```"})
     assert parse_sse(only_workflow.text)[-1]["route"] == "workflow"
+
+
+@pytest.mark.parametrize("field", ["title", "root_cause", "fix", "verify", "missing"])
+@pytest.mark.parametrize("known", [True, False])
+def test_unknown_source_discards_entire_answer(monkeypatch, field, known):
+    text = (
+        UNKNOWN_LOG.replace("frobnicator: error: flux capacitor misaligned", "npm ERR! code ERESOLVE")
+        if known
+        else UNKNOWN_LOG
+    )
+    baseline, _ = run(text, use_llm=False, workflow=WORKFLOW)
+    assert bool(baseline["known_failure"]) == known
+    reply = answer(evidence=baseline["evidence"], patched_workflow=WORKFLOW.replace("./scripts", "bash ./scripts"))
+    reply[field] = "Model claim [1, 99]"
+    if field == "missing":
+        reply["enough_evidence"] = False
+    FakeLLM(monkeypatch, reply)
+    got, stats = run(text, workflow=WORKFLOW)
+    assert got["method"] == "rules" and got["patch"] is None
+    for key in ("status", "title", "root_cause", "fix", "verify", "evidence"):
+        assert got[key] == baseline[key]
+    assert stats["llm_rejected"] and got["checks"]["citations"] is False
