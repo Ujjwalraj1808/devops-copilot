@@ -1,32 +1,32 @@
 2026-12-20T08:00:00.0000000Z Current runner version: '2.335.0'
-2026-12-20T08:00:00.410000.0000001Z ##[group]Runner Image
-2026-12-20T08:00:00.820000.0000002Z Image: ubuntu-24.04
-2026-12-20T08:00:01.230000.0000003Z ##[endgroup]
-2026-12-20T08:00:01.640000.0000004Z ##[group]GITHUB_TOKEN Permissions
-2026-12-20T08:00:02.050000.0000005Z Contents: read
-2026-12-20T08:00:02.460000.0000006Z ##[endgroup]
-2026-12-20T08:00:02.870000.0000007Z Complete job name: ci
-2026-12-20T08:00:03.280000.0000008Z ##[group]Run actions/checkout@v7
-2026-12-20T08:00:03.690000.0000009Z with:
-2026-12-20T08:00:04.100000.0000010Z   persist-credentials: false
-2026-12-20T08:00:04.510000.0000011Z ##[endgroup]
-2026-12-20T08:00:04.920000.0000012Z Syncing repository: acme/app
-2026-12-20T08:00:05.330000.0000013Z ##[group]Run ./gradlew test
-2026-12-20T08:00:05.740000.0000014Z ./gradlew test
-2026-12-20T08:00:06.150000.0000015Z shell: /usr/bin/bash -e {0}
-2026-12-20T08:00:06.560000.0000016Z ##[endgroup]
-2026-12-20T08:00:06.970000.0000017Z Starting a Gradle Daemon (subsequent builds will be faster)
-2026-12-20T08:00:07.380000.0000018Z 
-2026-12-20T08:00:07.790000.0000019Z FAILURE: Build failed with an exception.
-2026-12-20T08:00:08.200000.0000020Z 
-2026-12-20T08:00:08.610000.0000021Z * What went wrong:
-2026-12-20T08:00:09.020000.0000022Z Could not open settings generic class cache for settings file '/home/runner/work/shop/shop/settings.gradle'.
-2026-12-20T08:00:09.430000.0000023Z > BUG! exception in phase 'semantic analysis' in source unit '_BuildScript_' Unsupported class file major version 69
-2026-12-20T08:00:09.840000.0000024Z 
-2026-12-20T08:00:10.250000.0000025Z * Try:
-2026-12-20T08:00:10.660000.0000026Z > Run with --stacktrace option to get the stack trace.
-2026-12-20T08:00:11.070000.0000027Z 
-2026-12-20T08:00:11.480000.0000028Z BUILD FAILED in 6s
-2026-12-20T08:00:11.890000.0000029Z ##[error]Process completed with exit code 1.
-2026-12-20T08:00:12.300000.0000030Z Post job cleanup.
-2026-12-20T08:00:12.710000.0000031Z Cleaning up orphan processes
+2026-12-20T08:00:00.4100001Z ##[group]Runner Image
+2026-12-20T08:00:00.8200002Z Image: ubuntu-24.04
+2026-12-20T08:00:01.2300003Z ##[endgroup]
+2026-12-20T08:00:01.6400004Z ##[group]GITHUB_TOKEN Permissions
+2026-12-20T08:00:02.0500005Z Contents: read
+2026-12-20T08:00:02.4600006Z ##[endgroup]
+2026-12-20T08:00:02.8700007Z Complete job name: ci
+2026-12-20T08:00:03.2800008Z ##[group]Run actions/checkout@v7
+2026-12-20T08:00:03.6900009Z with:
+2026-12-20T08:00:04.1000000Z   persist-credentials: false
+2026-12-20T08:00:04.5100001Z ##[endgroup]
+2026-12-20T08:00:04.9200002Z Syncing repository: acme/app
+2026-12-20T08:00:05.3300003Z ##[group]Run ./gradlew test
+2026-12-20T08:00:05.7400004Z ./gradlew test
+2026-12-20T08:00:06.1500005Z shell: /usr/bin/bash -e {0}
+2026-12-20T08:00:06.5600006Z ##[endgroup]
+2026-12-20T08:00:06.9700007Z Starting a Gradle Daemon (subsequent builds will be faster)
+2026-12-20T08:00:07.3800008Z 
+2026-12-20T08:00:07.7900009Z FAILURE: Build failed with an exception.
+2026-12-20T08:00:08.2000000Z 
+2026-12-20T08:00:08.6100001Z * What went wrong:
+2026-12-20T08:00:09.0200002Z Could not open settings generic class cache for settings file '/home/runner/work/shop/shop/settings.gradle'.
+2026-12-20T08:00:09.4300003Z > BUG! exception in phase 'semantic analysis' in source unit '_BuildScript_' Unsupported class file major version 69
+2026-12-20T08:00:09.8400004Z 
+2026-12-20T08:00:10.2500005Z * Try:
+2026-12-20T08:00:10.6600006Z > Run with --stacktrace option to get the stack trace.
+2026-12-20T08:00:11.0700007Z 
+2026-12-20T08:00:11.4800008Z BUILD FAILED in 6s
+2026-12-20T08:00:11.8900009Z ##[error]Process completed with exit code 1.
+2026-12-20T08:00:12.3000000Z Post job cleanup.
+2026-12-20T08:00:12.7100001Z Cleaning up orphan processes

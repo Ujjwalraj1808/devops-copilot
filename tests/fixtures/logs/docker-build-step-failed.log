@@ -1,33 +1,33 @@
 2026-12-01T10:00:00.0000000Z Current runner version: '2.335.0'
-2026-12-01T10:00:00.350000.0000001Z ##[group]Runner Image
-2026-12-01T10:00:00.700000.0000002Z Image: ubuntu-24.04
-2026-12-01T10:00:01.050000.0000003Z ##[endgroup]
-2026-12-01T10:00:01.400000.0000004Z ##[group]GITHUB_TOKEN Permissions
-2026-12-01T10:00:01.750000.0000005Z Contents: read
-2026-12-01T10:00:02.100000.0000006Z Metadata: read
-2026-12-01T10:00:02.450000.0000007Z ##[endgroup]
-2026-12-01T10:00:02.800000.0000008Z Secret source: Actions
-2026-12-01T10:00:03.150000.0000009Z Complete job name: build
-2026-12-01T10:00:03.500000.0000010Z ##[group]Run actions/checkout@v7
-2026-12-01T10:00:03.850000.0000011Z with:
-2026-12-01T10:00:04.200000.0000012Z   fetch-depth: 1
-2026-12-01T10:00:04.550000.0000013Z ##[endgroup]
-2026-12-01T10:00:04.900000.0000014Z Syncing repository: acme/app
-2026-12-01T10:00:05.250000.0000015Z HEAD is now at 1f3c9ab Update build
-2026-12-01T10:00:05.600000.0000016Z ##[group]Run docker build -t app .
-2026-12-01T10:00:05.950000.0000017Z docker build -t app .
-2026-12-01T10:00:06.300000.0000018Z shell: /usr/bin/bash -e {0}
-2026-12-01T10:00:06.650000.0000019Z ##[endgroup]
+2026-12-01T10:00:00.3500001Z ##[group]Runner Image
+2026-12-01T10:00:00.7000002Z Image: ubuntu-24.04
+2026-12-01T10:00:01.0500003Z ##[endgroup]
+2026-12-01T10:00:01.4000004Z ##[group]GITHUB_TOKEN Permissions
+2026-12-01T10:00:01.7500005Z Contents: read
+2026-12-01T10:00:02.1000006Z Metadata: read
+2026-12-01T10:00:02.4500007Z ##[endgroup]
+2026-12-01T10:00:02.8000008Z Secret source: Actions
+2026-12-01T10:00:03.1500009Z Complete job name: build
+2026-12-01T10:00:03.5000000Z ##[group]Run actions/checkout@v7
+2026-12-01T10:00:03.8500001Z with:
+2026-12-01T10:00:04.2000002Z   fetch-depth: 1
+2026-12-01T10:00:04.5500003Z ##[endgroup]
+2026-12-01T10:00:04.9000004Z Syncing repository: acme/app
+2026-12-01T10:00:05.2500005Z HEAD is now at 1f3c9ab Update build
+2026-12-01T10:00:05.6000006Z ##[group]Run docker build -t app .
+2026-12-01T10:00:05.9500007Z docker build -t app .
+2026-12-01T10:00:06.3000008Z shell: /usr/bin/bash -e {0}
+2026-12-01T10:00:06.6500009Z ##[endgroup]
 2026-12-01T10:00:07.0000020Z #9 [5/6] RUN make release
-2026-12-01T10:00:07.350000.0000021Z #9 0.412 cc -O2 -o app main.c
-2026-12-01T10:00:07.700000.0000022Z #9 0.655 main.c:14:5: warning: unused variable 'n'
-2026-12-01T10:00:08.050000.0000023Z #9 0.702 make: *** [Makefile:8: release] Segmentation fault
-2026-12-01T10:00:08.400000.0000024Z #9 ERROR: process "/bin/sh -c make release" did not complete successfully: exit code: 2
-2026-12-01T10:00:08.750000.0000025Z ------
-2026-12-01T10:00:09.100000.0000026Z Dockerfile:11
-2026-12-01T10:00:09.450000.0000027Z   11 | >>> RUN make release
-2026-12-01T10:00:09.800000.0000028Z ERROR: failed to solve: process "/bin/sh -c make release" did not complete successfully: exit code: 2
-2026-12-01T10:00:10.150000.0000029Z ##[error]Process completed with exit code 1.
-2026-12-01T10:00:10.500000.0000030Z Post job cleanup.
-2026-12-01T10:00:10.850000.0000031Z [command]/usr/bin/git version
-2026-12-01T10:00:11.200000.0000032Z Cleaning up orphan processes
+2026-12-01T10:00:07.3500001Z #9 0.412 cc -O2 -o app main.c
+2026-12-01T10:00:07.7000002Z #9 0.655 main.c:14:5: warning: unused variable 'n'
+2026-12-01T10:00:08.0500003Z #9 0.702 make: *** [Makefile:8: release] Segmentation fault
+2026-12-01T10:00:08.4000004Z #9 ERROR: process "/bin/sh -c make release" did not complete successfully: exit code: 2
+2026-12-01T10:00:08.7500005Z ------
+2026-12-01T10:00:09.1000006Z Dockerfile:11
+2026-12-01T10:00:09.4500007Z   11 | >>> RUN make release
+2026-12-01T10:00:09.8000008Z ERROR: failed to solve: process "/bin/sh -c make release" did not complete successfully: exit code: 2
+2026-12-01T10:00:10.1500009Z ##[error]Process completed with exit code 1.
+2026-12-01T10:00:10.5000000Z Post job cleanup.
+2026-12-01T10:00:10.8500001Z [command]/usr/bin/git version
+2026-12-01T10:00:11.2000002Z Cleaning up orphan processes

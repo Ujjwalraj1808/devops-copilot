@@ -1,0 +1,19 @@
+2026-10-07T04:12:00.0000000Z Current runner version: '2.330.0'
+2026-10-07T04:12:01.0000000Z ##[group]Run actions/checkout@v4
+2026-10-07T04:12:02.0000000Z   actions/checkout@v4
+2026-10-07T04:12:03.0000000Z   shell: /usr/bin/bash -e {0}
+2026-10-07T04:12:04.0000000Z ##[endgroup]
+2026-10-07T04:12:05.0000000Z Syncing repository: example/shop
+2026-10-07T04:12:06.0000000Z ##[group]Run python -m pip install -r requirements.txt
+2026-10-07T04:12:07.0000000Z   python -m pip install -r requirements.txt
+2026-10-07T04:12:08.0000000Z   shell: /usr/bin/bash -e {0}
+2026-10-07T04:12:09.0000000Z ##[endgroup]
+2026-10-07T04:12:10.0000000Z Collecting fastapi==0.115.0
+2026-10-07T04:12:11.0000000Z ERROR: Cannot install -r requirements.txt (line 1) and starlette==0.27.0 because these package versions have conflicting dependencies.
+2026-10-07T04:12:12.0000000Z The conflict is caused by:
+2026-10-07T04:12:13.0000000Z     The user requested starlette==0.27.0
+2026-10-07T04:12:14.0000000Z     fastapi 0.115.0 depends on starlette<0.39.0 and >=0.37.2
+2026-10-07T04:12:15.0000000Z ERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/
+2026-10-07T04:12:16.0000000Z ##[error]Process completed with exit code 1.
+2026-10-07T04:12:17.0000000Z Post job cleanup.
+2026-10-07T04:12:18.0000000Z Cleaning up orphan processes

@@ -1,0 +1,19 @@
+2026-10-07T04:12:00.0000000Z Current runner version: '2.330.0'
+2026-10-07T04:12:01.0000000Z ##[group]Run actions/checkout@v4
+2026-10-07T04:12:02.0000000Z   actions/checkout@v4
+2026-10-07T04:12:03.0000000Z   shell: /usr/bin/bash -e {0}
+2026-10-07T04:12:04.0000000Z ##[endgroup]
+2026-10-07T04:12:05.0000000Z Syncing repository: example/shop
+2026-10-07T04:12:06.0000000Z ##[group]Run pytest -q
+2026-10-07T04:12:07.0000000Z   pytest -q
+2026-10-07T04:12:08.0000000Z   shell: /usr/bin/bash -e {0}
+2026-10-07T04:12:09.0000000Z ##[endgroup]
+2026-10-07T04:12:10.0000000Z ...F..    [100%]
+2026-10-07T04:12:11.0000000Z _____ test_free_shipping _____
+2026-10-07T04:12:12.0000000Z >       assert shipping(100) == 0
+2026-10-07T04:12:13.0000000Z E       assert 5 == 0
+2026-10-07T04:12:14.0000000Z FAILED tests/test_cart.py::test_free_shipping - assert 5 == 0
+2026-10-07T04:12:15.0000000Z 1 failed, 5 passed in 0.27s
+2026-10-07T04:12:16.0000000Z ##[error]Process completed with exit code 1.
+2026-10-07T04:12:17.0000000Z Post job cleanup.
+2026-10-07T04:12:18.0000000Z Cleaning up orphan processes

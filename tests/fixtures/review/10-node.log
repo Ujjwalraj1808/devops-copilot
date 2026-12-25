@@ -1,0 +1,24 @@
+2026-10-07T04:12:00.0000000Z Current runner version: '2.330.0'
+2026-10-07T04:12:01.0000000Z ##[group]Run actions/checkout@v4
+2026-10-07T04:12:02.0000000Z   actions/checkout@v4
+2026-10-07T04:12:03.0000000Z   shell: /usr/bin/bash -e {0}
+2026-10-07T04:12:04.0000000Z ##[endgroup]
+2026-10-07T04:12:05.0000000Z Syncing repository: example/shop
+2026-10-07T04:12:06.0000000Z ##[group]Run curl --retry 2 https://mirror.example.org/ready
+2026-10-07T04:12:07.0000000Z   curl --retry 2 https://mirror.example.org/ready
+2026-10-07T04:12:08.0000000Z   shell: /usr/bin/bash -e {0}
+2026-10-07T04:12:09.0000000Z ##[endgroup]
+2026-10-07T04:12:10.0000000Z curl: (6) Could not resolve host: mirror.example.org
+2026-10-07T04:12:11.0000000Z Warning: Problem : timeout. Will retry in 1 seconds. 2 retries left.
+2026-10-07T04:12:12.0000000Z {"ready":true}
+2026-10-07T04:12:13.0000000Z HTTP 200
+2026-10-07T04:12:14.0000000Z ##[group]Run node scripts/check.mjs
+2026-10-07T04:12:15.0000000Z   node scripts/check.mjs
+2026-10-07T04:12:16.0000000Z   shell: /usr/bin/bash -e {0}
+2026-10-07T04:12:17.0000000Z ##[endgroup]
+2026-10-07T04:12:18.0000000Z RangeError [ERR_OUT_OF_RANGE]: The value of "port" is out of range. It must be >= 0 and < 65536. Received 70000
+2026-10-07T04:12:19.0000000Z     at Server.listen (node:net:2055:5)
+2026-10-07T04:12:20.0000000Z     at file:///home/runner/work/shop/shop/scripts/check.mjs:8:8
+2026-10-07T04:12:21.0000000Z ##[error]Process completed with exit code 1.
+2026-10-07T04:12:22.0000000Z Post job cleanup.
+2026-10-07T04:12:23.0000000Z Cleaning up orphan processes
