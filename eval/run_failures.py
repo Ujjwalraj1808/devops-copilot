@@ -4,8 +4,8 @@
     python eval/run_failures.py --llm              also with the provider chain; needs a key and costs one call per log
     python eval/run_failures.py --llm --set holdout --pause 5
 
-`dev` logs are the fixtures the rules were written with. `holdout` logs were written afterwards, and the rules were not
-changed after seeing their results. All logs are synthetic, modelled on the real messages of each tool.
+Both sets are synthetic. The original `holdout` has been seen and is retained for regression only.
+Independently labelled public logs live separately in eval/failures/real/.
 
 Scorer v1 uses substrings. Scorer v2 requires a whole word or phrase from each group.
 Some groups matched means partial. No groups matched means incorrect. Neither is semantic validation.
@@ -148,7 +148,7 @@ def report(runs: dict[str, list[dict]]) -> str:
             "",
         ]
     lines += [
-        "How it is measured and what `dev` and `holdout` mean: see `eval/run_failures.py`. All logs are synthetic.",
+        "Both sets are synthetic. The seen `holdout` set is for regression only. See `eval/run_failures.py`.",
         "",
     ]
     for name, rows in runs.items():

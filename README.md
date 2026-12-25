@@ -150,7 +150,8 @@ action cannot comment and runs without AI. If several jobs failed, it explains t
 Measured on 2026-12-22. The LLM was Gemini 3.5 Flash-Lite, which has a free tier.
 
 **Failure diagnosis (historical scorer v1)**, 58 synthetic logs. The rules were written with the 34 `dev` logs. The 24 `holdout` logs were
-written later, and the rules were not changed after seeing their results. Two holdout logs contain no cause.
+written later. This set has been seen and is now used for regression only. Two holdout logs contain no cause.
+See [public log import](eval/failures/real/README.md) for the separate, human-labelled evaluation format.
 
 | | Rules only, dev | Rules only, holdout | Rules + LLM, dev | Rules + LLM, holdout |
 |---|---|---|---|---|
@@ -161,9 +162,9 @@ written later, and the rules were not changed after seeing their results. Two ho
 | No cause invented when the log has none | – | 2/2 | – | 2/2 |
 
 **Scorer v2** requires whole words or phrases. Rules-only results on the same logs are 33 correct, 0 partial,
-0 incorrect and 1 abstention on dev, and 4 correct, 0 partial, 0 incorrect and 18 abstentions on the 22
+0 incorrect and 1 abstention on dev, and 7 correct, 0 partial, 0 incorrect and 15 abstentions on the 22
 answerable holdout logs. No LLM run was repeated for v2. Both scorers measure keyword overlap.
-Test failures without an explanation count as abstentions. Current v1 scores are 33/34 and 4/22.
+Test failures without an explanation count as abstentions. Current v1 scores are 33/34 and 7/22.
 CI checks v2 and separately checks symptom recognition against the original v1 keyword thresholds.
 
 So without an LLM you get a reliable failing step, but a cause only for the failures that the rules know. "Correct" is a

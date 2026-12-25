@@ -24,6 +24,10 @@ def test_failure_cases_are_consistent():
         assert (case["evidence"] is None) == (case["cause"] is None)
 
 
+def test_seen_holdout_is_labelled_as_regression():
+    assert "regression only" in run_failures.report({}).lower()
+
+
 def test_failure_score():
     case = {"step": "Run x", "evidence": "boom", "cause": [["lock"], ["old", "stale"]]}
     result = {"status": "diagnosed", "failing_step": "Run x", "evidence": [{"text": "a boom"}], "title": "Stale lock"}
