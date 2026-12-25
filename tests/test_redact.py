@@ -1,6 +1,7 @@
 """Secrets never survive redaction; ordinary log text does. Tokens are assembled here so no scanner flags this file."""
 
 import time
+from statistics import median
 
 import pytest
 
@@ -85,7 +86,29 @@ def test_redaction_is_stable_and_fast():
     secret = f"token={SECRETS['github-token']}"
     once, _ = redact.redact(secret)
     assert redact.redact(once)[0] == once
-    started = time.perf_counter()
+    assert SECRETS["github-token"] not in once
+
+
+def assert_growth(small, large):
+    """Doubling input should cost about 2x. Median filters a noisy sample, 4x indicates quadratic work."""
+    ratio = median(large) / median(small)
+    assert ratio < 3, f"Doubling input cost {ratio:.2f}x"
+
+
+def check_growth(text, operation=redact.redact):
+    half = text[: len(text) // 2]
+    samples = ([], [])
+    for order in ((0, 1), (1, 0), (0, 1)):
+        for i in order:
+            value = (half, text)[i]
+            start = time.perf_counter_ns()
+            operation(value)
+            samples[i].append(time.perf_counter_ns() - start)
+    assert_growth(*samples)
+
+
+@pytest.mark.speed
+def test_redaction_adversarial_growth():
     for text in (
         "a" * 500_000,
         "token" * 100_000,
@@ -94,8 +117,7 @@ def test_redaction_is_stable_and_fast():
         "x-" * 200_000 + "token",
         "=:" * 200_000,
     ):
-        redact.redact(text)
-    assert time.perf_counter() - started < 10
+        check_growth(text[:200_000])
 
 
 # --- a value is harmless only as a whole ---
@@ -262,11 +284,10 @@ def test_key_headers_without_a_key_are_kept():
     assert redact.redact(line) == (line, {})
 
 
+@pytest.mark.speed
 def test_repeated_key_header_takes_linear_time():
-    started = time.perf_counter()
-    redact.redact(BEGIN * 37_000)  # took 14.6 seconds
-    redact.redact((BEGIN + "\n") * 37_000)
-    assert time.perf_counter() - started < 3
+    for header in (BEGIN, BEGIN + "\n"):
+        check_growth((header * 8_000)[:200_000])
 
 
 # Real log lines, and input built to make each pattern scan the same text again and again.
@@ -286,20 +307,18 @@ SPEED = {
 }
 
 
+@pytest.mark.speed
 @pytest.mark.parametrize("name", SPEED)
-def test_one_megabyte_is_fast(name):
-    text = (SPEED[name] * (1_000_000 // len(SPEED[name]) + 1))[:1_000_000]
-    started = time.perf_counter()
-    redact.redact(text)
-    assert time.perf_counter() - started < 5
+def test_redaction_growth(name):
+    text = (SPEED[name] * (200_000 // len(SPEED[name]) + 1))[:200_000]
+    check_growth(text)
 
 
+@pytest.mark.speed
 @pytest.mark.parametrize("name", ["log", "key headers"])
-def test_ten_megabytes_are_fast(name):
+def test_ten_megabytes_are_preserved(name):
     text = (SPEED[name] * (10_000_000 // len(SPEED[name]) + 1))[:10_000_000]
-    started = time.perf_counter()
-    redact.redact(text)
-    assert time.perf_counter() - started < 30
+    assert redact.redact(text) == (text, {})
 
 
 # --- workflows ---

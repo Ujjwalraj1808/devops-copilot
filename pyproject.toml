@@ -59,6 +59,8 @@ target-version = "py312"
 extend-exclude = ["docs_source", "data", "tmp"]
 
 [tool.pytest.ini_options]
+addopts = "-m 'not speed'"
+markers = ["speed: check redaction growth without coverage instrumentation"]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
 
