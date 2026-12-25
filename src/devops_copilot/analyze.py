@@ -145,9 +145,13 @@ def analyze(text: str) -> dict:
         repaired = workflowtrim.repair(text)
         if repaired:
             review = verify_workflow_change(text, repaired, lint=lint, original_findings=found)
-            if not review["verified"] or review["warnings"]:
+            if not review["verified"]:
                 repaired = None
-                note = "Automatic repair withheld because the proposed change did not pass all checks."
+                note = (
+                    "Manual review required. " + " / ".join(review["warnings"])
+                    if review["verification_status"] == "manual_review"
+                    else "Automatic repair withheld because the proposed change did not pass all checks."
+                )
     except TOOL_ERRORS as e:
         log.warning("no automatic repair (%s)", type(e).__name__)
         repaired = None

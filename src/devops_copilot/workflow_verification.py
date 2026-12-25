@@ -34,17 +34,86 @@ def new_findings(before: dict, after: dict) -> list[dict]:
     return new
 
 
-def _job_steps(workflow: dict) -> dict[str, int]:
+SECRET_RE = re.compile(r"""\bsecrets\s*(?:\.\s*|\[\s*['"])([\w-]+)""", re.IGNORECASE)
+LINK_RE = re.compile(r"https?://[^\s\"'\x60)]+")
+LEVEL = {"none": 0, "read": 1, "write": 2}
+
+
+def _more_permissions(old: Any, new: Any) -> bool:
+    """Compare effective job grants too. Restoring unspecified repository defaults needs review."""
+    if old == new or old == "write-all" or new == {}:
+        return False
+    if not isinstance(new, dict):
+        return True
+    default = "read" if old == "read-all" else "none"
+    previous = old if isinstance(old, dict) else {}
+    return any(
+        LEVEL.get(str(access), 3) > LEVEL.get(str(previous.get(scope, default)), 0) for scope, access in new.items()
+    )
+
+
+def _controls(old: dict, new: dict, where: str) -> list[str]:
+    changes = []
+    if old.get("if") != new.get("if"):
+        changes.append(f"changes the if condition for {where}")
+    if old.get("continue-on-error", False) != new.get("continue-on-error", False) and new.get("continue-on-error"):
+        changes.append(f"changes continue-on-error for {where}")
+    if new.get("uses") and new["uses"] != old.get("uses"):
+        changes.append(f"adds action {new['uses']} in {where}")
+    return changes
+
+
+def _steps(job: dict) -> list[dict]:
+    steps = job.get("steps")
+    return [s for s in steps if isinstance(s, dict)] if isinstance(steps, list) else []
+
+
+def _step_changes(old: dict, new: dict, where: str) -> list[str]:
+    changes = _controls(old, new, where)
+    for key in ("id", "name", "shell", "working-directory"):
+        if old.get(key) != new.get(key):
+            changes.append(f"changes {key} for {where}")
+    # Do not try to interpret shell syntax. Allow only the known fix of invoking a single script with bash.
+    before, after = str(old.get("run", "")).strip(), str(new.get("run", "")).strip()
+    explicit_bash = re.fullmatch(r"\./[\w./-]+\.sh", before) and after == f"bash {before}"
+    if before != after and not explicit_bash:
+        changes.append(f"changes the command for {where}")
+    if old.get("uses") and not new.get("uses"):
+        changes.append(f"removes the action in {where}")
+    return changes
+
+
+def _jobs(workflow: dict) -> dict:
     jobs = workflow.get("jobs")
-    if not isinstance(jobs, dict):
-        return {}
-    return {str(name): len(job.get("steps") or []) if isinstance(job, dict) else 0 for name, job in jobs.items()}
+    return {k: v for k, v in jobs.items() if isinstance(v, dict)} if isinstance(jobs, dict) else {}
 
 
-USES_RE = re.compile(r"^\s*-?\s*uses:\s*[\"']?([^\s\"'@#]+)", re.MULTILINE)
-SECRET_RE = re.compile(r"secrets(?:\.|\[['\"])([\w-]+)")
-LINK_RE = re.compile(r"https?://[^\s\"'`)]+")
-GRANT_RE = re.compile(r"^\s*([\w-]+):\s*(write(?:-all)?)\s*(?:#.*)?$|^\s*(permissions):\s*(write-all)", re.MULTILINE)
+def _workflow_changes(before: dict, after: dict) -> list[str]:
+    old_jobs, new_jobs = _jobs(before), _jobs(after)
+    warnings = [f"removes job {job}" for job in old_jobs if job not in new_jobs]
+    old_grants, new_grants = before.get("permissions"), after.get("permissions")
+    if _more_permissions(old_grants, new_grants):
+        warnings.append(f"increases or resets workflow permissions ({new_grants})")
+    for name, job in new_jobs.items():
+        prior = old_jobs.get(name, {})
+        if name not in old_jobs:
+            warnings.append(f"adds job {name}")
+        warnings.extend(_controls(prior, job, f"job {name}"))
+        if prior.get("needs") != job.get("needs"):
+            warnings.append(f"changes needs for job {name}")
+        if job.get("secrets") != prior.get("secrets"):
+            warnings.append(f"changes secret forwarding for job {name}")
+        if ("permissions" in prior or "permissions" in job) and _more_permissions(
+            prior.get("permissions", old_grants), job.get("permissions", new_grants)
+        ):
+            warnings.append(f"increases or resets permissions for job {name}")
+        old_steps, new_steps = _steps(prior), _steps(job)
+        if len(new_steps) < len(old_steps):
+            warnings.append(f"removes steps from job {name}")
+        for index, step in enumerate(new_steps):
+            previous = old_steps[index] if index < len(old_steps) else {}
+            warnings.extend(_step_changes(previous, step, f"job {name}, step {index + 1}"))
+    return warnings
 
 
 def verify_workflow_change(
@@ -53,7 +122,12 @@ def verify_workflow_change(
     """A comparison needs both tool runs. Unknown does not count as a successful check."""
     checks: dict[str, Any] = {"yaml": False, "actionlint": None, "zizmor": None, "workflowtrim": None, "new_issues": []}
     warnings: list[str] = []
-    result = {"checks": checks, "warnings": warnings, "verified": False}
+    result: dict[str, Any] = {
+        "checks": checks,
+        "warnings": warnings,
+        "verified": False,
+        "verification_status": "failed",
+    }
     try:
         after = parse_yaml(patched)
     except ValueError as e:
@@ -68,18 +142,20 @@ def verify_workflow_change(
         if baseline["tools"][tool] == linted["tools"][tool] == "ok":
             checks[tool] = tool not in bad
     try:
-        before_steps, after_steps = _job_steps(parse_yaml(original)), _job_steps(after)
-        for name, count in before_steps.items():
-            if after_steps.get(name, -1) < count:
-                warnings.append(f"removes steps from job {name}" if name in after_steps else f"removes job {name}")
+        before = parse_yaml(original)
     except ValueError:
-        pass  # the original was not valid YAML, which may be the very failure
-    for pattern, what in ((USES_RE, "action"), (SECRET_RE, "secret"), (LINK_RE, "link")):
+        warnings.append("cannot compare the structure of the invalid original workflow")
+    else:
+        warnings.extend(_workflow_changes(before, after))
+    for pattern, what in ((SECRET_RE, "secret"), (LINK_RE, "link")):
         new = sorted(set(pattern.findall(patched)) - set(pattern.findall(original)))
-        warnings += [f"adds {what} {item}" for item in new]
-    grants = {next(filter(None, g)) for g in GRANT_RE.findall(patched)} - {
-        next(filter(None, g)) for g in GRANT_RE.findall(original)
-    }
-    warnings += [f"grants write access: {g}" for g in sorted(grants)]
-    result["verified"] = bool(checks["yaml"] and checks["actionlint"] and checks["zizmor"])
+        warnings.extend(f"adds {what} {item}" for item in new)
+
+    # A review flag does not clear the lint results: both are shown to the user.
+    if checks["actionlint"] is None or checks["zizmor"] is None:
+        return result
+    if warnings:
+        result["verification_status"] = "manual_review"
+    elif checks["actionlint"] and checks["zizmor"]:
+        result.update(verified=True, verification_status="checked")
     return result

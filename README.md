@@ -62,8 +62,12 @@ Paste a log, upload a `.log` file or give the URL of an Actions run. The steps a
 5. Code checks the answer. Quoted lines must be in the log and cited sources must exist, otherwise the rules' result is
    shown. A changed workflow must parse and must not add actionlint or zizmor findings to count as verified.
 
-When the log does not show the cause, the answer is "not enough evidence". Verified means that the linters pass; it does
-not mean that the next run will succeed.
+When the log does not show the cause, the answer is "not enough evidence". A suggested patch includes
+`verification_status`. Only `checked` sets `verified` to true. This means YAML parsed, both linters ran on both
+versions without new findings and no review warning was raised. It does not predict the next run.
+Changes to commands, conditions, error handling, dependencies, permissions or actions can require `manual_review`.
+New secret references also require review. Inspect the individual lint findings even when review is required.
+Invalid YAML, unavailable required checks or a failed lint comparison without review warnings give `failed`.
 
 ### Check a workflow
 

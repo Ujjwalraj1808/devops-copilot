@@ -485,11 +485,11 @@ def to_markdown(result: dict) -> str:
     patch = result["patch"]
     if patch:
         fence = _fence(patch["diff"])
-        state = (
-            "passes YAML parsing, actionlint and zizmor without new findings"
-            if patch["verified"]
-            else "**not verified**"
-        )
+        state = {
+            "checked": "Static checks passed (YAML, actionlint and zizmor). Execution has not been tested.",
+            "manual_review": "**Manual review required**",
+            "failed": "**Not verified**",
+        }[patch["verification_status"]]
         out += [
             f"**Suggested workflow change** (AI suggestion, {state})",
             f"{fence}diff",
@@ -498,6 +498,8 @@ def to_markdown(result: dict) -> str:
             "",
         ]
         out += [f"- Check this: {w}" for w in patch["warnings"]] + ([""] if patch["warnings"] else [])
+        for issue in patch["checks"]["new_issues"]:
+            out.append(f"- {issue['tool']} line {issue['line']}: {_no_mentions(issue['message'])}")
     if result["verify"]:
         out += [f"**How to verify:** {_no_mentions(result['verify'])}", ""]
     if result["sources"]:
