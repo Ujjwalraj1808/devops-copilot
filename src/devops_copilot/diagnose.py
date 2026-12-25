@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from devops_copilot import analyze, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
+from devops_copilot import analyze, chat, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
 from devops_copilot.workflow_verification import verify_workflow_change
 
 log = logging.getLogger("devops_copilot")
@@ -259,8 +259,6 @@ def _documentation(query: str, retriever: retrieval.Retriever, embed: bool, stat
 def _prompt(
     request: Request, shown: list[Line], facts: dict, match: known_failures.Match | None, chunks: list[dict]
 ) -> str:
-    from devops_copilot import chat
-
     def data(tag: str, text: str) -> str:
         return f"<{tag}>\n{text.replace(f'</{tag}', f'<_/{tag}')}\n</{tag}>"
 
@@ -503,11 +501,11 @@ def _ask_llm(
         stats["llm_rejected"] = True
         result["notice"] = BAD_LLM_NOTICE
         return
-    # Validate all model prose before mutating any result field or linting a suggested patch.
+    # Workflow YAML and Markdown code can contain numeric arrays. Only validate prose references.
     references = [
         n.strip()
-        for field in ("title", "root_cause", "fix", "verify", "missing", "patched_workflow")
-        for group in re.findall(r"\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", str(reply.get(field) or ""))
+        for field in ("title", "root_cause", "fix", "verify", "missing")
+        for group in re.findall(r"(?<!\w)\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", chat.strip_code(str(reply.get(field) or "")))
         for n in group.split(",")
     ]
     allowed = {str(source["n"]) for source in result["sources"]}

@@ -360,3 +360,38 @@ def test_unknown_source_discards_entire_answer(monkeypatch, field, known):
     for key in ("status", "title", "root_cause", "fix", "verify", "evidence"):
         assert got[key] == baseline[key]
     assert stats["llm_rejected"] and got["checks"]["citations"] is False
+
+
+def test_matrix_in_patch_is_not_a_citation(monkeypatch):
+    patch = WORKFLOW.replace("    steps:", "    strategy:\n      matrix:\n        node: [18, 20]\n    steps:")
+    FakeLLM(monkeypatch, answer(patched_workflow=patch))
+    got, stats = run(workflow=WORKFLOW)
+    assert got["method"] == "llm" and not stats.get("llm_rejected")
+    assert got["patch"]["content"] == patch and got["patch"]["verification_status"] == "manual_review"
+
+
+@pytest.mark.parametrize(
+    "fix", ["Use `node: [18, 20]`", "Read `items[0]`", "Read items[0]", "```yaml\nnode: [22]\n```"]
+)
+def test_code_is_not_a_citation(monkeypatch, fix):
+    FakeLLM(monkeypatch, answer(fix=fix))
+    got, _ = run()
+    assert got["method"] == "llm" and got["fix"] == fix and got["checks"]["citations"] is True
+
+
+@pytest.mark.parametrize(
+    ("field", "claim"),
+    [
+        ("fix", "See [99]"),
+        ("fix", "See [99, 2]"),
+        ("verify", "See [99]"),
+        ("title", "See [99]"),
+        ("fix", "```yaml\nnode: [22]\n``` [99]"),
+        ("fix", "Use `items[0]` [99]"),
+    ],
+)
+def test_invalid_prose_discards_patch(monkeypatch, field, claim):
+    FakeLLM(monkeypatch, answer(**{field: claim}, patched_workflow=WORKFLOW.replace("./scripts", "bash ./scripts")))
+    got, stats = run(workflow=WORKFLOW)
+    assert stats["llm_rejected"] and got["checks"]["citations"] is False
+    assert got["method"] == "rules" and got["status"] == "not_enough_evidence" and got["patch"] is None
