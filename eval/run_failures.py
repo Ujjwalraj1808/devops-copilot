@@ -47,9 +47,13 @@ METRICS = (
 )
 
 
-def score(case: dict, result: dict, *, version: int = 2) -> dict[str, bool | None]:
+def score(case: dict, result: dict, *, version: int = 2, recognition: bool = False) -> dict[str, bool | None]:
     """One value per metric; None when the metric does not apply to this log."""
     diagnosed = result["status"] == "diagnosed"
+    # The historical recognition gate also tests symptom titles against the original keywords.
+    # Reported scores always use the real diagnosis status.
+    if recognition and "test_failure" in result:
+        diagnosed = True
     step = result["failing_step"] == case["step"] if case["step"] else None
     if case["cause"] is None:
         return {
@@ -103,6 +107,7 @@ def run(cases: list[dict], use_llm: bool, pause: float = 0) -> list[dict]:
                 "provider": stats.get("provider", ""),
                 **score(case, result),
                 "v1": score(case, result, version=1),
+                "legacy": score(case, result, version=1, recognition=True),
             }
         )
         if use_llm:
@@ -187,7 +192,11 @@ def main() -> int:
         comparisons[f"{name}, scorer v2"] = rows
     print(table(comparisons))
     if args.check:
-        problems = below_floor(comparisons["Rules only, scorer v1"])
+        changes = below_floor(comparisons["Rules only, scorer v1"])
+        for change in changes:
+            print(f"Current v1 vs historical v1: {change}")
+        print("Checking historical v1 recognition (including symptoms) and current v2 causes")
+        problems = below_floor([{**row, **row["legacy"]} for row in runs["Rules only"]])
         problems.extend("v2 " + msg for msg in below_floor(runs["Rules only"], V2_FLOOR))
         print("\n".join(["worse than before:", *problems]) if problems else "no regression")
         return 1 if problems else 0

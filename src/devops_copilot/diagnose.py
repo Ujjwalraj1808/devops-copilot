@@ -306,6 +306,53 @@ def check_patch(original: str, patched: str) -> dict:
 # --- the pipeline ---
 
 
+def _test_failure(lines: list[Line], region: range, index: int) -> tuple[dict[str, str], list[int]]:
+    """Extract one assertion in the failed step. Avoid joining fields from different tests."""
+    summary = lines[index].text
+    node, _, reason = summary.partition(" - ")
+    if match := re.fullmatch(r"FAILED (.+?\.py)::(.+)", node):
+        details = {"file": match[1], "name": match[2]}
+        # pytest prints the evaluated operands in the summary or above the traceback.
+        candidates = [(index, reason)]
+        for i in range(index - 1, region.start - 1, -1):
+            text = lines[i].text.strip()
+            if text.startswith("FAILED "):
+                break
+            if text.startswith("___") and text.strip("_ ").split(".")[-1] == match[2].split("::")[-1]:
+                for j in range(i + 1, index):
+                    part = lines[j].text.strip()
+                    if part.startswith("___"):
+                        break
+                    if part.startswith("E "):
+                        candidates.append((j, part))
+                break
+        for i, operand in candidates:
+            if assertion := re.fullmatch(r"(?:E\s+)?assert (.+?) == (.+)", operand):
+                details.update(actual=_clip(assertion[1]), expected=_clip(assertion[2]))
+                return details, [i]
+        return details, []
+    if not summary.startswith("Tests:"):
+        return {}, []
+
+    details = {}
+    evidence = []
+    for i in range(region.start, index):
+        text = lines[i].text.strip()
+        if suite := re.match(r"FAIL\s+(.+?\.[cm]?[jt]sx?)(?:\s|$)", text):
+            if "name" in details:
+                break
+            details, evidence = {"file": suite[1]}, [i]
+        elif text.startswith("● "):
+            if "name" in details:
+                break
+            details["name"] = _clip(text[2:].strip())
+            evidence.append(i)
+        elif "name" in details and (value := re.match(r"(Expected|Received):\s+(.+)", text)):
+            details["expected" if value[1] == "Expected" else "actual"] = _clip(value[2])
+            evidence.append(i)
+    return details, evidence
+
+
 def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
     """The whole pipeline. Returns the result that the API, the UI and the CLI show."""
     text, removed = redact.redact(normalize(request.text))
@@ -369,6 +416,11 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
             fix=match.fill(rule.fix),
             verify=match.fill(rule.verify),
         )
+        if rule.id == "tests-failed":
+            details, extra = _test_failure(lines, region, match.line)
+            result.update(status="not_enough_evidence", confidence="low", root_cause=NOT_ENOUGH, test_failure=details)
+            result["evidence"] = [shown_line(i) for i in sorted({match.line, *extra})]
+            centers.extend(extra)
         result["checks"]["evidence"] = True
     elif first is not None:
         result["evidence"] = [shown_line(first)]
@@ -484,6 +536,8 @@ def to_markdown(result: dict) -> str:
         where.append(f"**Exit code:** {result['exit_code']}")
     where.append(f"**Confidence:** {result['confidence']}")
     out += [" · ".join(where), "", f"**Root cause:** {_no_mentions(result['root_cause'])}", ""]
+    for key, value in result.get("test_failure", {}).items():
+        out.append(f"- {key.capitalize()}: `{_no_mentions(value.replace('`', ''))}`")
     if result["evidence"]:
         quoted = "\n".join(f"{e['line']}: {e['text']}" for e in result["evidence"])
         fence = _fence(quoted)

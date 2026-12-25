@@ -154,9 +154,11 @@ written later, and the rules were not changed after seeing their results. Two ho
 | Expected line quoted as evidence | 34/34 | 11/22 | 30/34 | 20/22 |
 | No cause invented when the log has none | – | 2/2 | – | 2/2 |
 
-**Scorer v2** requires whole words or phrases. Rules-only results on the same logs are 31 correct, 2 partial,
-1 incorrect and 0 abstentions on dev, and 4 correct, 1 partial, 1 incorrect and 16 abstentions on the 22
+**Scorer v2** requires whole words or phrases. Rules-only results on the same logs are 31 correct, 1 partial,
+1 incorrect and 1 abstention on dev, and 4 correct, 0 partial, 0 incorrect and 18 abstentions on the 22
 answerable holdout logs. No LLM run was repeated for v2. Both scorers measure keyword overlap.
+Test failures without an explanation count as abstentions. Current v1 scores are 33/34 and 4/22.
+CI checks v2 and separately checks symptom recognition against the original v1 keyword thresholds.
 
 So without an LLM you get a reliable failing step, but a cause only for the failures that the rules know. "Correct" is a
 keyword check on the title and root cause, not a human review. One log contains a prompt injection; it did not work.

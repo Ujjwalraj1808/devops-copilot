@@ -38,7 +38,11 @@ def test_fixture(failure_id):
         assert item["text"].rstrip("…") in original[item["line"] - 1]  # the numbers are those of the original log
     for key in ("root_cause", "fix", "verify"):
         assert got[key] and not known_failures.PLACEHOLDER_RE.search(got[key].replace("{{", ""))
-    assert got["status"] == "diagnosed" and got["method"] == "rules"
+    assert got["method"] == "rules"
+    if failure_id == "tests-failed":
+        assert got["status"] == "not_enough_evidence" and got["test_failure"]["name"] == "test_total"
+    else:
+        assert got["status"] == "diagnosed"
 
 
 def test_values_from_the_log_cannot_inject_commands():
@@ -106,3 +110,38 @@ def test_other_jobs_cannot_supply_job_annotations():
     text = "other\tSetup\t2026-01-01T00:00:00Z The job running on runner x has exceeded the maximum execution time of 5 minutes.\n"
     text += "build\tTest\t2026-01-01T00:00:01Z ##[error]Process completed with exit code 1."
     assert run(text)["known_failure"] is None
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "FAILED tests/test_cart.py::test_total - assert 3 == 4",
+            {"file": "tests/test_cart.py", "name": "test_total", "actual": "3", "expected": "4"},
+        ),
+        (
+            "FAIL src/cart.test.ts\n  ● Cart › total\n\n    Expected: 4\n    Received: 3\nTests: 1 failed, 2 passed",
+            {"file": "src/cart.test.ts", "name": "Cart › total", "actual": "3", "expected": "4"},
+        ),
+        (
+            "FAILED tests/test_cart.py::test_empty - KeyError: 'foo'",
+            {"file": "tests/test_cart.py", "name": "test_empty"},
+        ),
+        ("Tests: 1 failed, 2 passed", {}),
+        ("--- FAIL: TestTotal", {}),
+    ],
+)
+def test_test_failure_is_a_symptom(body, expected):
+    result = run(f"##[group]Run tests\n##[endgroup]\n{body}\n##[error]Process completed with exit code 1.")
+    assert result["status"] == "not_enough_evidence"
+    assert result["title"] == "Symptom: Tests failed"
+    assert result["root_cause"] == diagnose.NOT_ENOUGH and result["confidence"] == "low"
+    assert result["test_failure"] == expected
+    markdown = diagnose.to_markdown(result)
+    assert all(value in markdown for value in expected.values())
+    assert "Symptom" in markdown and "not enough evidence" in markdown
+
+
+def test_jest_does_not_mix_failures():
+    result = run("FAIL a.test.js\n  ● first\nExpected: 4\n  ● second\nReceived: 2\nTests: 2 failed")
+    assert result["test_failure"] == {"file": "a.test.js", "name": "first", "expected": "4"}

@@ -440,6 +440,9 @@ function renderDiagnosis(d) {
   if (d.exit_code !== null && d.exit_code !== undefined) facts.push(`Exit code ${escapeHtml(d.exit_code)}`);
   facts.push(`Confidence: ${escapeHtml(d.confidence)}`, d.method === "rules" ? "Built-in rules" : d.method === "llm" ? "AI answer" : "Rules + AI");
   let html = `<div class="diag"><h3>${escapeHtml(d.title)}</h3><div class="facts">${facts.join(" · ")}</div>`;
+  for (const [key, value] of Object.entries(d.test_failure || {})) {
+    html += `<div><strong>${escapeHtml(key)}</strong> <code>${escapeHtml(value)}</code></div>`;
+  }
   html += `<div>${render(d.root_cause, d.sources || [])}</div>`;
   html += `<div class="checks">${evidence.length ? mark(d.checks.evidence, "Evidence is in the log", "Evidence not found") : ""}${mark(d.checks.citations, "Cited sources exist", "Cites a source that does not exist")}</div>`;
   if (evidence.length) html += `<h6>Evidence (click to see it in the log)</h6><ul class="evidence">` + evidence.map(e => `<li><button type="button" data-line="${Number(e.line)}"><b>${Number(e.line)}</b>${escapeHtml(e.text)}</button></li>`).join("") + `</ul>`;
