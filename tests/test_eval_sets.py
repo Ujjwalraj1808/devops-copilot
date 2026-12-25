@@ -69,3 +69,29 @@ def test_judge(monkeypatch, reply, expected):
     monkeypatch.setattr(providers, "generate", lambda *a: reply)
     assert run_docs.judge("One [1]. Two [2].", [{"text": "a"}, {"text": "b"}]) == expected
     assert run_docs.judge("Nothing cited.", [{"text": "a"}]) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("title", "cause", "category"),
+    [
+        ("Trace", "A missing file", "incorrect"),
+        ("DATA RACE", "in tests", "correct"),
+        ("Race", "in tests", "partial"),
+        ("DATA RACER", "missing", "partial"),
+    ],
+)
+def test_v2_boundaries(title, cause, category):
+    case = {"step": None, "evidence": "x", "cause": [["data"], ["race"]]}
+    result = {"status": "diagnosed", "title": title, "root_cause": cause, "evidence": []}
+    metrics = run_failures.score(case, result)
+    assert metrics[category]
+    assert sum(metrics[k] for k in ("correct", "partial", "incorrect", "abstained")) == 1
+    phrase = {**case, "cause": [["data race"]]}
+    assert run_failures.score(phrase, result)["correct"] == (category == "correct")
+
+
+def test_v2_trace_has_no_race_or_go_match():
+    case = {"step": None, "evidence": "x", "cause": [["race"]]}
+    result = {"status": "diagnosed", "title": "Trace", "root_cause": "A missing file", "evidence": []}
+    assert run_failures.score(case, result)["incorrect"]
+    assert run_failures.score(case, result, version=1)["correct"]

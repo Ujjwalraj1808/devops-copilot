@@ -7,12 +7,13 @@
 `dev` logs are the fixtures the rules were written with. `holdout` logs were written afterwards, and the rules were not
 changed after seeing their results. All logs are synthetic, modelled on the real messages of each tool.
 
-A cause counts as correct when the title or root cause contains one word of every group in the case ("lock" and
-"package.json", for example). That is a rough check: it accepts a right topic with a weak explanation.
+Scorer v1 uses substrings. Scorer v2 requires a whole word or phrase from each group.
+Some groups matched means partial. No groups matched means incorrect. Neither is semantic validation.
 """
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -25,23 +26,28 @@ sys.path.insert(0, str(ROOT / "src"))
 from devops_copilot import cli, config, diagnose, retrieval
 
 CASES = ROOT / "eval" / "failures" / "cases.jsonl"
-RESULTS = ROOT / "eval" / "failures" / "results.md"
+RESULTS = ROOT / "eval" / "failures" / "results-v2.md"
 # --check fails below these: the rules-only result when this evaluation was written.
 FLOOR = {
     "dev": {"step": 32, "evidence": 34, "correct": 34},
     "holdout": {"step": 23, "evidence": 11, "correct": 5, "wrong": 1, "quiet": 2},
 }
+V2_FLOOR = {
+    "dev": {"correct": 31, "incorrect": 1},
+    "holdout": {"correct": 4, "incorrect": 1},
+}
 METRICS = (
     ("step", "Failing step found"),
     ("evidence", "Expected line is in the evidence"),
     ("correct", "Cause correct"),
-    ("wrong", "Cause wrong"),
+    ("partial", "Cause partial"),
+    ("incorrect", "Cause incorrect"),
     ("abstained", "No cause given although there is one"),
     ("quiet", "No cause given when the log has none"),
 )
 
 
-def score(case: dict, result: dict) -> dict[str, bool | None]:
+def score(case: dict, result: dict, *, version: int = 2) -> dict[str, bool | None]:
     """One value per metric; None when the metric does not apply to this log."""
     diagnosed = result["status"] == "diagnosed"
     step = result["failing_step"] == case["step"] if case["step"] else None
@@ -51,16 +57,29 @@ def score(case: dict, result: dict) -> dict[str, bool | None]:
             "evidence": None,
             "correct": None,
             "wrong": None,
+            "partial": None,
+            "incorrect": None,
             "abstained": None,
             "quiet": not diagnosed,
         }
     text = f"{result['title']} {result['root_cause']}".lower()
-    match = all(any(word in text for word in group) for group in case["cause"])
+
+    def matches(word: str) -> bool:
+        if version == 1:
+            return word in text
+        phrase = r"\s+".join(map(re.escape, word.lower().split()))
+        return bool(phrase and re.search(rf"(?<!\w){phrase}(?!\w)", text))
+
+    hits = sum(any(matches(word) for word in group) for group in case["cause"])
+    match = hits == len(case["cause"])
+    partial = version == 2 and 0 < hits < len(case["cause"])
     return {
         "step": step,
         "evidence": any(case["evidence"] in e["text"] for e in result["evidence"]),
         "correct": diagnosed and match,
-        "wrong": diagnosed and not match,
+        "wrong": diagnosed and not match,  # legacy aggregate includes partial
+        "partial": diagnosed and partial,
+        "incorrect": diagnosed and not match and not partial,
         "abstained": not diagnosed,
         "quiet": None,
     }
@@ -83,6 +102,7 @@ def run(cases: list[dict], use_llm: bool, pause: float = 0) -> list[dict]:
                 "llm_error": stats.get("llm_error") or ("rejected" if stats.get("llm_rejected") else ""),
                 "provider": stats.get("provider", ""),
                 **score(case, result),
+                "v1": score(case, result, version=1),
             }
         )
         if use_llm:
@@ -113,12 +133,12 @@ def table(runs: dict[str, list[dict]]) -> str:
 
 def report(runs: dict[str, list[dict]]) -> str:
     lines = [f"# CI failure doctor: eval results ({datetime.now(UTC):%Y-%m-%d} UTC)", "", table(runs), ""]
-    if "Rules + LLM" in runs:
-        failed = [r for r in runs["Rules + LLM"] if r["llm_error"]]
+    if "Rules + LLM, scorer v2" in runs:
+        failed = [r for r in runs["Rules + LLM, scorer v2"] if r["llm_error"]]
         lines += [
             (
                 f"Chat model: `{config.CHAT_MODEL}` first. LLM answer missing or rejected by the evidence check: "
-                f"{len(failed)} of {len(runs['Rules + LLM'])} (these rows show the rules result)."
+                f"{len(failed)} of {len(runs['Rules + LLM, scorer v2'])} (these rows show the rules result)."
             ),
             "",
         ]
@@ -136,12 +156,14 @@ def report(runs: dict[str, list[dict]]) -> str:
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def below_floor(rows: list[dict]) -> list[str]:
+def below_floor(rows: list[dict], thresholds: dict | None = None) -> list[str]:
     problems = []
-    for s, floors in FLOOR.items():
+    for s, floors in (thresholds or FLOOR).items():
+        if thresholds is not None and not any(r["set"] == s for r in rows):
+            continue
         for metric, floor in floors.items():
             hits, total = rate([r for r in rows if r["set"] == s], metric)
-            bad = hits > floor if metric == "wrong" else hits < floor
+            bad = hits > floor if metric in ("wrong", "incorrect") else hits < floor
             if bad:
                 problems.append(f"{s} {metric}: {hits}/{total}, was {floor:g}")
     return problems
@@ -159,12 +181,17 @@ def main() -> int:
     runs = {"Rules only": run(cases, False)}
     if args.llm:
         runs["Rules + LLM"] = run(cases, True, args.pause)
-    print(table(runs))
+    comparisons = {}
+    for name, rows in runs.items():
+        comparisons[f"{name}, scorer v1"] = [{**row, **row["v1"]} for row in rows]
+        comparisons[f"{name}, scorer v2"] = rows
+    print(table(comparisons))
     if args.check:
-        problems = below_floor(runs["Rules only"])
+        problems = below_floor(comparisons["Rules only, scorer v1"])
+        problems.extend("v2 " + msg for msg in below_floor(runs["Rules only"], V2_FLOOR))
         print("\n".join(["worse than before:", *problems]) if problems else "no regression")
         return 1 if problems else 0
-    RESULTS.write_text(report(runs), encoding="utf-8")
+    RESULTS.write_text(report(comparisons), encoding="utf-8")
     print(f"saved {RESULTS}")
     return 0
 

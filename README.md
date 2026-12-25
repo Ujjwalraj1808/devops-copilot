@@ -143,7 +143,7 @@ action cannot comment and runs without AI. If several jobs failed, it explains t
 
 Measured on 2026-12-22. The LLM was Gemini 3.5 Flash-Lite, which has a free tier.
 
-**Failure diagnosis**, 58 synthetic logs. The rules were written with the 34 `dev` logs. The 24 `holdout` logs were
+**Failure diagnosis (historical scorer v1)**, 58 synthetic logs. The rules were written with the 34 `dev` logs. The 24 `holdout` logs were
 written later, and the rules were not changed after seeing their results. Two holdout logs contain no cause.
 
 | | Rules only, dev | Rules only, holdout | Rules + LLM, dev | Rules + LLM, holdout |
@@ -153,6 +153,10 @@ written later, and the rules were not changed after seeing their results. Two ho
 | Cause wrong | 0/34 | 1/22 | 0/34 | 0/22 |
 | Expected line quoted as evidence | 34/34 | 11/22 | 30/34 | 20/22 |
 | No cause invented when the log has none | – | 2/2 | – | 2/2 |
+
+**Scorer v2** requires whole words or phrases. Rules-only results on the same logs are 31 correct, 2 partial,
+1 incorrect and 0 abstentions on dev, and 4 correct, 1 partial, 1 incorrect and 16 abstentions on the 22
+answerable holdout logs. No LLM run was repeated for v2. Both scorers measure keyword overlap.
 
 So without an LLM you get a reliable failing step, but a cause only for the failures that the rules know. "Correct" is a
 keyword check on the title and root cause, not a human review. One log contains a prompt injection; it did not work.
@@ -297,6 +301,7 @@ keeps what was embedded and rebuilds BM25 to match, so the app works on a partia
 
 ```bash
 uv sync                                       # runtime and dev tools
+uv run pytest -m speed tests/test_redact.py   # growth checks without coverage
 uv run pytest --cov                           # LLM, embedding and HTTP calls are faked; coverage floor 85%
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 uv run actionlint && uv run zizmor --offline .github action.yml
