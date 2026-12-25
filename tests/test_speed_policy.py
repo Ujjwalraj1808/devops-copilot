@@ -19,6 +19,7 @@ def test_growth_rejects_quadratic():
 
 def test_speed_runs_separately_from_coverage():
     jobs = yaml.safe_load(Path(".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]
+    assert jobs["speed"]["timeout-minutes"] == 5
     commands = [step.get("run", "") for step in jobs["speed"]["steps"]]
     assert any("-m speed" in cmd and "--cov" not in cmd for cmd in commands)
     assert all("--cov" not in cmd for cmd in commands)
