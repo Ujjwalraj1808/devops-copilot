@@ -1,11 +1,11 @@
 2026-12-01T10:00:00.0000000Z Current runner version: '2.335.0'
-2026-12-01T10:00:00.350000.0000001Z ##[group]Runner Image
-2026-12-01T10:00:00.700000.0000002Z Image: ubuntu-24.04
-2026-12-01T10:00:01.050000.0000003Z ##[endgroup]
-2026-12-01T10:00:01.400000.0000004Z ##[group]GITHUB_TOKEN Permissions
-2026-12-01T10:00:01.750000.0000005Z Contents: read
-2026-12-01T10:00:02.100000.0000006Z Metadata: read
-2026-12-01T10:00:02.450000.0000007Z ##[endgroup]
-2026-12-01T10:00:02.800000.0000008Z Secret source: Actions
-2026-12-01T10:00:03.150000.0000009Z Prepare all required actions
-2026-12-01T10:00:03.500000.0000010Z ##[error]This request has been automatically failed because it uses a deprecated version of `actions/upload-artifact: v3`. Learn more: https://github.blog/changelog/2024-04-16-deprecation-notice-v3-of-the-artifact-actions/
+2026-12-01T10:00:00.3500001Z ##[group]Runner Image
+2026-12-01T10:00:00.7000002Z Image: ubuntu-24.04
+2026-12-01T10:00:01.0500003Z ##[endgroup]
+2026-12-01T10:00:01.4000004Z ##[group]GITHUB_TOKEN Permissions
+2026-12-01T10:00:01.7500005Z Contents: read
+2026-12-01T10:00:02.1000006Z Metadata: read
+2026-12-01T10:00:02.4500007Z ##[endgroup]
+2026-12-01T10:00:02.8000008Z Secret source: Actions
+2026-12-01T10:00:03.1500009Z Prepare all required actions
+2026-12-01T10:00:03.5000000Z ##[error]This request has been automatically failed because it uses a deprecated version of `actions/upload-artifact: v3`. Learn more: https://github.blog/changelog/2024-04-16-deprecation-notice-v3-of-the-artifact-actions/

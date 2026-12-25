@@ -1,31 +1,31 @@
 2026-12-20T08:00:00.0000000Z Current runner version: '2.335.0'
-2026-12-20T08:00:00.410000.0000001Z ##[group]Runner Image
-2026-12-20T08:00:00.820000.0000002Z Image: ubuntu-24.04
-2026-12-20T08:00:01.230000.0000003Z ##[endgroup]
-2026-12-20T08:00:01.640000.0000004Z ##[group]GITHUB_TOKEN Permissions
-2026-12-20T08:00:02.050000.0000005Z Contents: read
-2026-12-20T08:00:02.460000.0000006Z ##[endgroup]
-2026-12-20T08:00:02.870000.0000007Z Complete job name: ci
-2026-12-20T08:00:03.280000.0000008Z ##[group]Run actions/checkout@v7
-2026-12-20T08:00:03.690000.0000009Z with:
-2026-12-20T08:00:04.100000.0000010Z   persist-credentials: false
-2026-12-20T08:00:04.510000.0000011Z ##[endgroup]
-2026-12-20T08:00:04.920000.0000012Z Syncing repository: acme/app
-2026-12-20T08:00:05.330000.0000013Z ##[group]Run go test -race ./...
-2026-12-20T08:00:05.740000.0000014Z go test -race ./...
-2026-12-20T08:00:06.150000.0000015Z shell: /usr/bin/bash -e {0}
-2026-12-20T08:00:06.560000.0000016Z ##[endgroup]
-2026-12-20T08:00:06.970000.0000017Z ok  	acme.dev/queue/store	0.021s
-2026-12-20T08:00:07.380000.0000018Z ==================
-2026-12-20T08:00:07.790000.0000019Z WARNING: DATA RACE
-2026-12-20T08:00:08.200000.0000020Z Write at 0x00c0000b4010 by goroutine 9:
-2026-12-20T08:00:08.610000.0000021Z   acme.dev/queue/worker.(*Pool).Add()
-2026-12-20T08:00:09.020000.0000022Z       /home/runner/work/queue/queue/worker/pool.go:37 +0x44
-2026-12-20T08:00:09.430000.0000023Z ==================
-2026-12-20T08:00:09.840000.0000024Z --- FAIL: TestPoolAdd (0.00s)
-2026-12-20T08:00:10.250000.0000025Z     testing.go:1490: race detected during execution of test
-2026-12-20T08:00:10.660000.0000026Z FAIL
-2026-12-20T08:00:11.070000.0000027Z FAIL	acme.dev/queue/worker	0.034s
-2026-12-20T08:00:11.480000.0000028Z ##[error]Process completed with exit code 1.
-2026-12-20T08:00:11.890000.0000029Z Post job cleanup.
-2026-12-20T08:00:12.300000.0000030Z Cleaning up orphan processes
+2026-12-20T08:00:00.4100001Z ##[group]Runner Image
+2026-12-20T08:00:00.8200002Z Image: ubuntu-24.04
+2026-12-20T08:00:01.2300003Z ##[endgroup]
+2026-12-20T08:00:01.6400004Z ##[group]GITHUB_TOKEN Permissions
+2026-12-20T08:00:02.0500005Z Contents: read
+2026-12-20T08:00:02.4600006Z ##[endgroup]
+2026-12-20T08:00:02.8700007Z Complete job name: ci
+2026-12-20T08:00:03.2800008Z ##[group]Run actions/checkout@v7
+2026-12-20T08:00:03.6900009Z with:
+2026-12-20T08:00:04.1000000Z   persist-credentials: false
+2026-12-20T08:00:04.5100001Z ##[endgroup]
+2026-12-20T08:00:04.9200002Z Syncing repository: acme/app
+2026-12-20T08:00:05.3300003Z ##[group]Run go test -race ./...
+2026-12-20T08:00:05.7400004Z go test -race ./...
+2026-12-20T08:00:06.1500005Z shell: /usr/bin/bash -e {0}
+2026-12-20T08:00:06.5600006Z ##[endgroup]
+2026-12-20T08:00:06.9700007Z ok  	acme.dev/queue/store	0.021s
+2026-12-20T08:00:07.3800008Z ==================
+2026-12-20T08:00:07.7900009Z WARNING: DATA RACE
+2026-12-20T08:00:08.2000000Z Write at 0x00c0000b4010 by goroutine 9:
+2026-12-20T08:00:08.6100001Z   acme.dev/queue/worker.(*Pool).Add()
+2026-12-20T08:00:09.0200002Z       /home/runner/work/queue/queue/worker/pool.go:37 +0x44
+2026-12-20T08:00:09.4300003Z ==================
+2026-12-20T08:00:09.8400004Z --- FAIL: TestPoolAdd (0.00s)
+2026-12-20T08:00:10.2500005Z     testing.go:1490: race detected during execution of test
+2026-12-20T08:00:10.6600006Z FAIL
+2026-12-20T08:00:11.0700007Z FAIL	acme.dev/queue/worker	0.034s
+2026-12-20T08:00:11.4800008Z ##[error]Process completed with exit code 1.
+2026-12-20T08:00:11.8900009Z Post job cleanup.
+2026-12-20T08:00:12.3000000Z Cleaning up orphan processes

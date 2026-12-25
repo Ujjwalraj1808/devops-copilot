@@ -15,10 +15,10 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from devops_copilot import analyze, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
+from devops_copilot import analyze, chat, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
 from devops_copilot.workflow_verification import verify_workflow_change
 
 log = logging.getLogger("devops_copilot")
@@ -149,6 +149,53 @@ def _job_range(lines: list[Line], step: range | None) -> range:
     return range(start, stop)
 
 
+def _without_recovered_dns(lines: list[Line], region: range, exit_code: int | None) -> list[Line]:
+    """Mask recovered attempts for matching. Preserve original excerpts and line numbers."""
+    candidates = lines.copy()
+    npm_warnings: list[int] = []
+    pending: list[int] = []
+    retrying = False
+    for i in region:
+        text = lines[i].text.strip()
+        boundary = text.startswith(("##[group]", "##[error]")) or (
+            i > region.start and (lines[i].step, lines[i].job) != (lines[i - 1].step, lines[i - 1].job)
+        )
+        if boundary or re.match(r"npm (?:ERR!|error)(?:\s|$)", text, re.IGNORECASE):
+            npm_warnings.clear()
+        if re.match(r"npm warn network\b.*\bENOTFOUND\b", text, re.IGNORECASE):
+            npm_warnings.append(i)
+        elif npm_warnings and re.match(r"added \d+ packages?\b", text):
+            for index in npm_warnings:
+                candidates[index] = replace(lines[index], text="")
+            npm_warnings.clear()
+
+        if boundary or (pending and i - pending[-1] > 10):
+            pending.clear()
+            retrying = False
+        if text.startswith("curl: (6) Could not resolve host"):
+            if pending and lines[pending[-1]].text.strip() != text:
+                pending.clear()
+            pending.append(i)
+            retrying = False
+        elif pending:
+            # A shell trace may just be cleanup when curl's DNS exit code survives.
+            next_command = exit_code != 6 and re.match(
+                r"(?:\+ |\$ |> |\[command\]|Run )(?!curl\b)\S|(?:node|npm|python3?|bash|pytest)\s+\S", text
+            )
+            http_ok = re.match(r"HTTP(?:/[\d.]+)?\s+2\d\d\b", text)
+            if re.search(
+                r"\bretry(?:ing)?(?:\s+#?\d+)?\s+(?:succeeded|successful|success|succeeds|ok)\b", text, re.IGNORECASE
+            ) or (retrying and (http_ok or next_command)):
+                for index in pending:
+                    candidates[index] = replace(lines[index], text="")
+                pending.clear()
+            elif re.search(r"\b(?:will retry|retrying|retry attempt)\b", text, re.IGNORECASE):
+                retrying = True
+            elif text.startswith(("##[error]", "curl:", "Retries exhausted")):
+                pending.clear()
+    return candidates
+
+
 def _first_error(lines: list[Line], region: range) -> int | None:
     """The first line that states an error. The echoed command and warnings are skipped, and the bare "exit code 1"
     line only counts when nothing else explains the failure."""
@@ -228,8 +275,6 @@ def _documentation(query: str, retriever: retrieval.Retriever, embed: bool, stat
 def _prompt(
     request: Request, shown: list[Line], facts: dict, match: known_failures.Match | None, chunks: list[dict]
 ) -> str:
-    from devops_copilot import chat
-
     def data(tag: str, text: str) -> str:
         return f"<{tag}>\n{text.replace(f'</{tag}', f'<_/{tag}')}\n</{tag}>"
 
@@ -306,6 +351,53 @@ def check_patch(original: str, patched: str) -> dict:
 # --- the pipeline ---
 
 
+def _test_failure(lines: list[Line], region: range, index: int) -> tuple[dict[str, str], list[int]]:
+    """Extract one assertion in the failed step. Avoid joining fields from different tests."""
+    summary = lines[index].text
+    node, _, reason = summary.partition(" - ")
+    if match := re.fullmatch(r"FAILED (.+?\.py)::(.+)", node):
+        details = {"file": match[1], "name": match[2]}
+        # pytest prints the evaluated operands in the summary or above the traceback.
+        candidates = [(index, reason)]
+        for i in range(index - 1, region.start - 1, -1):
+            text = lines[i].text.strip()
+            if text.startswith("FAILED "):
+                break
+            if text.startswith("___") and text.strip("_ ").split(".")[-1] == match[2].split("::")[-1]:
+                for j in range(i + 1, index):
+                    part = lines[j].text.strip()
+                    if part.startswith("___"):
+                        break
+                    if part.startswith("E "):
+                        candidates.append((j, part))
+                break
+        for i, operand in candidates:
+            if assertion := re.fullmatch(r"(?:E\s+)?assert (.+?) == (.+)", operand):
+                details.update(actual=_clip(assertion[1]), expected=_clip(assertion[2]))
+                return details, [i]
+        return details, []
+    if not summary.startswith("Tests:"):
+        return {}, []
+
+    details = {}
+    evidence = []
+    for i in range(region.start, index):
+        text = lines[i].text.strip()
+        if suite := re.match(r"FAIL\s+(.+?\.[cm]?[jt]sx?)(?:\s|$)", text):
+            if "name" in details:
+                break
+            details, evidence = {"file": suite[1]}, [i]
+        elif text.startswith("● "):
+            if "name" in details:
+                break
+            details["name"] = _clip(text[2:].strip())
+            evidence.append(i)
+        elif "name" in details and (value := re.match(r"(Expected|Received):\s+(.+)", text)):
+            details["expected" if value[1] == "Expected" else "actual"] = _clip(value[2])
+            evidence.append(i)
+    return details, evidence
+
+
 def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
     """The whole pipeline. Returns the result that the API, the UI and the CLI show."""
     text, removed = redact.redact(normalize(request.text))
@@ -318,8 +410,10 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     lines = parse(text)
     step = _step_range(lines, request)
     region = step or range(len(lines))
-    first = _first_error(lines, region)
-    match = known_failures.find([line.text for line in lines], step, job=_job_range(lines, step))
+    exit_code = _exit_code(lines, region)
+    candidates = _without_recovered_dns(lines, region, exit_code)
+    first = _first_error(candidates, region)
+    match = known_failures.find([line.text for line in candidates], step, job=_job_range(lines, step))
     centers = [
         i
         for i in dict.fromkeys([match.line if match else None, first, *(match.related if match else ())])
@@ -336,7 +430,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
         "status": "not_enough_evidence",
         "method": "rules",
         "failing_step": request.step or (lines[step[-1]].step if step else None),
-        "exit_code": _exit_code(lines, region),
+        "exit_code": exit_code,
         "first_error": shown_line(first) if first is not None else None,
         "known_failure": match.failure.id if match else None,
         "title": "Not enough evidence",
@@ -369,6 +463,11 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
             fix=match.fill(rule.fix),
             verify=match.fill(rule.verify),
         )
+        if rule.id == "tests-failed":
+            details, extra = _test_failure(lines, region, match.line)
+            result.update(status="not_enough_evidence", confidence="low", root_cause=NOT_ENOUGH, test_failure=details)
+            result["evidence"] = [shown_line(i) for i in sorted({match.line, *extra})]
+            centers.extend(extra)
         result["checks"]["evidence"] = True
     elif first is not None:
         result["evidence"] = [shown_line(first)]
@@ -419,17 +518,25 @@ def _ask_llm(
         stats["llm_rejected"] = True
         result["notice"] = BAD_LLM_NOTICE
         return
+    # Workflow YAML and Markdown code can contain numeric arrays. Only validate prose references.
+    references = [
+        n.strip()
+        for field in ("title", "root_cause", "fix", "verify", "missing")
+        for group in re.findall(r"(?<!\w)\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", chat.strip_code(str(reply.get(field) or "")))
+        for n in group.split(",")
+    ]
+    allowed = {str(source["n"]) for source in result["sources"]}
+    if any(n not in allowed for n in references):
+        stats["llm_rejected"] = True
+        result["notice"] = BAD_LLM_NOTICE
+        result["checks"]["citations"] = False
+        return
     if reply.get("enough_evidence") is False:
         if result["status"] != "diagnosed" and reply.get("missing"):
             result["fix"] = str(reply["missing"])[:2000]
             result["method"] = "rules+llm"
         return
     confidence = str(reply.get("confidence")).lower()
-    numbers = [
-        int(n)
-        for group in re.findall(r"\[(\d+(?:\s*,\s*\d+)*)\]", f"{cause} {reply.get('fix')}")
-        for n in group.split(",")
-    ]
     result.update(
         status="diagnosed",
         method="rules+llm" if match else "llm",
@@ -442,7 +549,7 @@ def _ask_llm(
     )
     result["checks"] = {
         "evidence": True,
-        "citations": all(1 <= n <= len(chunks) for n in numbers) if numbers else None,
+        "citations": True if references else None,
     }
     patched = reply.get("patched_workflow")
     if (
@@ -476,6 +583,8 @@ def to_markdown(result: dict) -> str:
         where.append(f"**Exit code:** {result['exit_code']}")
     where.append(f"**Confidence:** {result['confidence']}")
     out += [" · ".join(where), "", f"**Root cause:** {_no_mentions(result['root_cause'])}", ""]
+    for key, value in result.get("test_failure", {}).items():
+        out.append(f"- {key.capitalize()}: `{_no_mentions(value.replace('`', ''))}`")
     if result["evidence"]:
         quoted = "\n".join(f"{e['line']}: {e['text']}" for e in result["evidence"])
         fence = _fence(quoted)

@@ -1,4 +1,4 @@
-# CI failure doctor: eval results (2026-12-22 UTC)
+# CI failure doctor: scorer v1 results (2026-12-22 UTC)
 
 | Metric | Rules only, dev | Rules only, holdout | Rules + LLM, dev | Rules + LLM, holdout |
 |---|---|---|---|---|

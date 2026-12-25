@@ -434,12 +434,12 @@
   docs: building and testing nodejs
 
 - id: tests-failed
-  title: Tests failed
+  title: "Symptom: Tests failed"
   category: code
   priority: 60
   match: ['^FAILED (?P<test>\S+::\S+)', '^Tests: +\d+ failed', '^(?P<test>--- FAIL: \S+)', '^=+ .*\d+ failed.* in [\d.]+s']
   also: ['^E  +\S', 'AssertionError', '● .+ › ']
-  cause: The build worked, but at least one test failed. The evidence shows which one.
+  cause: The assertion reports a symptom. The underlying cause is unknown.
   fix: Run that test alone locally. If it passes there, compare versions, time zone, environment variables and test order with the workflow.
   verify: Run the same test command as the workflow.
   docs: building and testing python nodejs

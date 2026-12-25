@@ -38,7 +38,11 @@ def test_fixture(failure_id):
         assert item["text"].rstrip("…") in original[item["line"] - 1]  # the numbers are those of the original log
     for key in ("root_cause", "fix", "verify"):
         assert got[key] and not known_failures.PLACEHOLDER_RE.search(got[key].replace("{{", ""))
-    assert got["status"] == "diagnosed" and got["method"] == "rules"
+    assert got["method"] == "rules"
+    if failure_id == "tests-failed":
+        assert got["status"] == "not_enough_evidence" and got["test_failure"]["name"] == "test_total"
+    else:
+        assert got["status"] == "diagnosed"
 
 
 def test_values_from_the_log_cannot_inject_commands():
@@ -106,3 +110,115 @@ def test_other_jobs_cannot_supply_job_annotations():
     text = "other\tSetup\t2026-01-01T00:00:00Z The job running on runner x has exceeded the maximum execution time of 5 minutes.\n"
     text += "build\tTest\t2026-01-01T00:00:01Z ##[error]Process completed with exit code 1."
     assert run(text)["known_failure"] is None
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "FAILED tests/test_cart.py::test_total - assert 3 == 4",
+            {"file": "tests/test_cart.py", "name": "test_total", "actual": "3", "expected": "4"},
+        ),
+        (
+            "FAIL src/cart.test.ts\n  ● Cart › total\n\n    Expected: 4\n    Received: 3\nTests: 1 failed, 2 passed",
+            {"file": "src/cart.test.ts", "name": "Cart › total", "actual": "3", "expected": "4"},
+        ),
+        (
+            "FAILED tests/test_cart.py::test_empty - KeyError: 'foo'",
+            {"file": "tests/test_cart.py", "name": "test_empty"},
+        ),
+        ("Tests: 1 failed, 2 passed", {}),
+        ("--- FAIL: TestTotal", {}),
+    ],
+)
+def test_test_failure_is_a_symptom(body, expected):
+    result = run(f"##[group]Run tests\n##[endgroup]\n{body}\n##[error]Process completed with exit code 1.")
+    assert result["status"] == "not_enough_evidence"
+    assert result["title"] == "Symptom: Tests failed"
+    assert result["root_cause"] == diagnose.NOT_ENOUGH and result["confidence"] == "low"
+    assert result["test_failure"] == expected
+    markdown = diagnose.to_markdown(result)
+    assert all(value in markdown for value in expected.values())
+    assert "Symptom" in markdown and "not enough evidence" in markdown
+
+
+def test_jest_does_not_mix_failures():
+    result = run("FAIL a.test.js\n  ● first\nExpected: 4\n  ● second\nReceived: 2\nTests: 2 failed")
+    assert result["test_failure"] == {"file": "a.test.js", "name": "first", "expected": "4"}
+
+
+CURL = "##[group]Run ./check.sh\n##[endgroup]\ncurl: (6) Could not resolve host: mirror.example.org\n"
+EXIT = "\n##[error]Process completed with exit code 1."
+
+
+@pytest.mark.parametrize(
+    "success", ["Retry succeeded", "Warning: Will retry in 1 second\nHTTP 200", "Retry successful"]
+)
+def test_recovered_dns_in_same_step(success):
+    result = run(CURL + success + "\nRangeError: bad port 70000" + EXIT)
+    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["first_error"]["text"] == "RangeError: bad port 70000"
+    assert result["evidence"] == [result["first_error"]]
+
+
+@pytest.mark.parametrize("tail", ["", "Will retry in 1 second\nRetries exhausted", "HTTP 200 from another endpoint"])
+def test_unrecovered_dns_is_still_the_cause(tail):
+    result = run(CURL + tail + EXIT)
+    assert result["known_failure"] == "network-failure" and result["status"] == "diagnosed"
+    assert result["evidence"][0]["line"] == 3
+
+
+def test_new_dns_failure_after_successful_retry():
+    result = run(CURL + "Retry succeeded\ncurl: (6) Could not resolve host: registry.example.org" + EXIT)
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 5
+
+
+def test_success_for_another_host_does_not_erase_dns_failure():
+    result = run(CURL + "curl: (6) Could not resolve host: other.example.org\nRetry 1 succeeded" + EXIT)
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 3
+
+
+RETRY = "Warning: Problem : timeout. Will retry in 1 seconds. 2 retries left.\n"
+NPM_DNS = "##[group]Run npm ci && npm test\n##[endgroup]\nnpm WARN network getaddrinfo ENOTFOUND registry.example.org\n"
+
+
+@pytest.mark.parametrize(
+    "command", ["+ node scripts/check.mjs", "[command]/usr/bin/node app.js", "node app.js", "$ npm test"]
+)
+def test_curl_retry_reaches_next_command(command):
+    result = run(CURL + RETRY + command + "\nRangeError: bad port 70000" + EXIT)
+    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["first_error"] == {"line": 6, "text": "RangeError: bad port 70000"}
+    assert result["evidence"] == [result["first_error"]]
+
+
+@pytest.mark.parametrize("added", ["added 42 packages, and audited 43 packages in 2s", "added 1 package in 1s"])
+def test_npm_install_recovers_after_warning(added):
+    result = run(NPM_DNS + added + "\nRangeError: bad port 70000" + EXIT)
+    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["first_error"]["line"] == 5 and result["evidence"] == [result["first_error"]]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        CURL + RETRY,
+        CURL + RETRY + "curl: (6) Could not resolve host: mirror.example.org\n+ node cleanup.js",
+        NPM_DNS + "npm ERR! code ENOTFOUND",
+        NPM_DNS + "npm ERR! network request failed\nadded 42 packages",
+        NPM_DNS + "npm WARN deprecated a package",
+    ],
+)
+def test_network_failure_without_recovery(text):
+    result = run(text + EXIT)
+    assert result["known_failure"] == "network-failure" and result["status"] == "diagnosed"
+
+
+def test_npm_later_dns_error_remains():
+    result = run(NPM_DNS + "added 25 packages\nnpm ERR! getaddrinfo ENOTFOUND other.example.org" + EXIT)
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 5
+
+
+def test_curl_dns_exit_code_survives_cleanup():
+    result = run(CURL + RETRY + "+ echo cleanup" + EXIT.replace("code 1", "code 6"))
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 3
