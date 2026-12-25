@@ -97,7 +97,9 @@ def test_clean_repair_and_failed_checks_are_distinct(monkeypatch):
     checked = diagnose.check_patch(before, after)
     assert checked["verification_status"] == "checked" and checked["verified"]
     assert diagnose.check_patch(before, "jobs: [")["verification_status"] == "failed"
-    assert diagnose.check_patch(BASE, BASE.replace("ubuntu-latest", "wrong-runner"))["verification_status"] == "failed"
+    invalid = diagnose.check_patch(BASE, BASE.replace("ubuntu-latest", "wrong-runner"))
+    assert invalid["verification_status"] == "manual_review" and not invalid["verified"]
+    assert invalid["checks"]["actionlint"] is False and invalid["checks"]["new_issues"]
 
     def missing(text):
         raise FileNotFoundError
@@ -129,3 +131,69 @@ def test_automatic_repair_with_a_command_change_is_withheld(monkeypatch):
     monkeypatch.setattr(workflowtrim_adapter, "repair", lambda text: text.replace("npm test", "npm test || true"))
     got = diagnose.analyze.analyze(BASE)
     assert not got["diff"] and got["repaired_yaml"] is None and "review" in got["repair_note"].lower()
+
+
+FULL = """on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        node: [18, 20]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+      - run: npm test
+        env:
+          MODE: test
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "path"),
+    [
+        ("  pull_request:\n", "", "on.pull_request"),
+        ("  push:", "  push:\n    paths-ignore: ['**']", "on.push.paths-ignore"),
+        ("[18, 20]", "[20]", "jobs.test.strategy.matrix.node"),
+        ("MODE: test", "MODE: skip", "jobs.test.steps[1].env.MODE"),
+        ("jobs:", "env: {SKIP_TESTS: '1'}\njobs:", "env.SKIP_TESTS"),
+        ("timeout-minutes: 20", "timeout-minutes: 1", "jobs.test.timeout-minutes"),
+        ("ubuntu-latest", "self-hosted", "jobs.test.runs-on"),
+        ("jobs:", "defaults:\n  run:\n    working-directory: sub\njobs:", "defaults.run.working-directory"),
+        ("ref: main", "ref: other", "jobs.test.steps[0].with.ref"),
+        ("on:\n  push:\n  pull_request:", "'on': push", "on"),
+        ("MODE: test", "MODE: test\n          OTHER: 1", "jobs.test.steps[1].env.OTHER"),
+    ],
+)
+def test_whole_workflow_requires_review(old, new, path):
+    patch = diagnose.check_patch(FULL, FULL.replace(old, new))
+    assert (patch["verification_status"], patch["verified"]) == ("manual_review", False), patch["warnings"]
+    assert any(f"changes {path}" in w for w in patch["warnings"]), patch["warnings"]
+
+
+def test_safe_format_and_quoted_on():
+    patch = diagnose.check_patch(FULL, "# comment\n" + FULL.replace("on:\n", "'on':\n").replace("[18, 20]", "[18,20]"))
+    assert patch["verified"] and not patch["warnings"]
+
+
+def test_strict_suggestion():
+    from test_workflow_verification import CANDIDATE, ORIGINAL
+
+    patch = diagnose.check_patch(ORIGINAL, CANDIDATE)
+    assert patch["verification_status"] == "manual_review" and not patch["verified"]
+    assert any("with.retention-days" in w for w in patch["warnings"])
+
+
+def test_lint_summary_for_manual_review():
+    from test_diagnose import run
+
+    result = run(use_llm=False)[0]
+    result["patch"] = diagnose.check_patch(BASE, BASE.replace("npm test", "npm test || true"))
+    text = diagnose.to_markdown(result)
+    assert "Manual review required" in text and "actionlint: pass" in text and "zizmor: pass" in text

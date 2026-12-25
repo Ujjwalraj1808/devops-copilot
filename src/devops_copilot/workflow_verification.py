@@ -8,9 +8,22 @@ from typing import Any
 import yaml
 
 
+class _WorkflowLoader(yaml.SafeLoader):
+    """Keep on/off and yes/no as strings, as in GitHub Actions YAML."""
+
+
+def _boolean(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> bool | str:
+    if node.value.lower() in ("true", "false"):
+        return loader.construct_yaml_bool(node)
+    return node.value
+
+
+_WorkflowLoader.add_constructor("tag:yaml.org,2002:bool", _boolean)
+
+
 def parse_yaml(text: str) -> dict:
     try:
-        parsed = yaml.safe_load(text)
+        parsed = yaml.load(text, Loader=_WorkflowLoader)
     except yaml.YAMLError as e:
         raise ValueError(f"Invalid YAML: {e}") from e
     if not isinstance(parsed, dict):
@@ -41,11 +54,11 @@ LEVEL = {"none": 0, "read": 1, "write": 2}
 
 def _more_permissions(old: Any, new: Any) -> bool:
     """Compare effective job grants too. Restoring unspecified repository defaults needs review."""
-    if old == new or old == "write-all" or new == {}:
+    if old == new or new == {} or (old == "write-all" and new == "read-all"):
         return False
     if not isinstance(new, dict):
         return True
-    default = "read" if old == "read-all" else "none"
+    default = "write" if old == "write-all" else "read" if old == "read-all" else "none"
     previous = old if isinstance(old, dict) else {}
     return any(
         LEVEL.get(str(access), 3) > LEVEL.get(str(previous.get(scope, default)), 0) for scope, access in new.items()
@@ -88,7 +101,62 @@ def _jobs(workflow: dict) -> dict:
     return {k: v for k, v in jobs.items() if isinstance(v, dict)} if isinstance(jobs, dict) else {}
 
 
+_MISSING = object()
+
+
+def _changed_paths(before: dict, after: dict, *, automatic: bool) -> list[str]:
+    """Compare every node. Only grant exceptions at their exact schema locations."""
+    warnings = []
+    active: set[tuple[int, int]] = set()
+
+    def visit(old: Any, new: Any, path: tuple, label: str) -> None:
+        match path:
+            case ("permissions",):
+                if not _more_permissions(old, new):
+                    return
+            case ("jobs", _, "permissions"):
+                prior = before.get("permissions") if old is _MISSING else old
+                current = after.get("permissions") if new is _MISSING else new
+                if not _more_permissions(prior, current):
+                    return
+            case ("jobs", _, "steps", int(), "run"):
+                if isinstance(old, str) and re.fullmatch(r"\./[\w./-]+\.sh", old) and new == f"bash {old}":
+                    return
+            case ("jobs", job, "steps", int(index), "with", "retention-days"):
+                # Only the local WorkflowTrim S8 repair can supply this default.
+                if automatic and old is _MISSING and type(new) is int and new == 7:
+                    step = after["jobs"][job]["steps"][index]
+                    if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+                        return
+
+        pair = id(old), id(new)
+        if pair in active:
+            warnings.append(f"changes {label} (recursive YAML alias)")
+            return
+        active.add(pair)
+        if isinstance(new, dict) and new and (old is _MISSING or old is None):
+            # Expand newly configured mappings so warnings identify the actual settings.
+            old = {}
+        if isinstance(old, dict) and isinstance(new, dict):
+            for key in old | new:
+                visit(
+                    old.get(key, _MISSING), new.get(key, _MISSING), (*path, key), f"{label}.{key}" if path else str(key)
+                )
+        elif isinstance(old, list) and isinstance(new, list):
+            if len(old) != len(new):
+                warnings.append(f"changes {label}")
+            for i, (left, right) in enumerate(zip(old, new, strict=False)):
+                visit(left, right, (*path, i), f"{label}[{i}]")
+        elif type(old) is not type(new) or old != new:
+            warnings.append(f"changes {label}")
+        active.remove(pair)
+
+    visit(before, after, (), "")
+    return warnings
+
+
 def _workflow_changes(before: dict, after: dict) -> list[str]:
+    """Keep the existing human-readable explanations alongside structural paths."""
     old_jobs, new_jobs = _jobs(before), _jobs(after)
     warnings = [f"removes job {job}" for job in old_jobs if job not in new_jobs]
     old_grants, new_grants = before.get("permissions"), after.get("permissions")
@@ -117,7 +185,12 @@ def _workflow_changes(before: dict, after: dict) -> list[str]:
 
 
 def verify_workflow_change(
-    original: str, patched: str, *, lint: Callable[[str], dict], original_findings: dict | None = None
+    original: str,
+    patched: str,
+    *,
+    lint: Callable[[str], dict],
+    original_findings: dict | None = None,
+    automatic: bool = False,
 ) -> dict:
     """A comparison needs both tool runs. Unknown does not count as a successful check."""
     checks: dict[str, Any] = {"yaml": False, "actionlint": None, "zizmor": None, "workflowtrim": None, "new_issues": []}
@@ -146,7 +219,10 @@ def verify_workflow_change(
     except ValueError:
         warnings.append("cannot compare the structure of the invalid original workflow")
     else:
+        warnings.extend(_changed_paths(before, after, automatic=automatic))
         warnings.extend(_workflow_changes(before, after))
+        # Scan parsed content so comments cannot introduce or conceal a reference.
+        original, patched = yaml.safe_dump(before), yaml.safe_dump(after)
     for pattern, what in ((SECRET_RE, "secret"), (LINK_RE, "link")):
         new = sorted(set(pattern.findall(patched)) - set(pattern.findall(original)))
         warnings.extend(f"adds {what} {item}" for item in new)

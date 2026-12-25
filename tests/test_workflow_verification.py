@@ -59,7 +59,8 @@ def test_both_paths_allow_unchanged_findings_on_shifted_lines(monkeypatch):
     monkeypatch.setattr(analyze, "run_zizmor", lambda _: [])
     monkeypatch.setattr(workflowtrim_adapter, "repair", lambda _: CANDIDATE)
     assert analyze.analyze(ORIGINAL)["repaired_yaml"] == CANDIDATE
-    assert diagnose.check_patch(ORIGINAL, CANDIDATE)["verified"]
+    assert diagnose.check_patch(ORIGINAL, "# shifted line\n" + ORIGINAL)["verified"]
+    assert diagnose.check_patch(ORIGINAL, CANDIDATE)["verification_status"] == "manual_review"
 
 
 def test_broken_candidate_is_not_published(monkeypatch):

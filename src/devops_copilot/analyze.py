@@ -144,7 +144,7 @@ def analyze(text: str) -> dict:
     try:
         repaired = workflowtrim.repair(text)
         if repaired:
-            review = verify_workflow_change(text, repaired, lint=lint, original_findings=found)
+            review = verify_workflow_change(text, repaired, lint=lint, original_findings=found, automatic=True)
             if not review["verified"]:
                 repaired = None
                 note = (

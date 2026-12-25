@@ -497,7 +497,10 @@ def to_markdown(result: dict) -> str:
             fence,
             "",
         ]
-        out += [f"- Check this: {w}" for w in patch["warnings"]] + ([""] if patch["warnings"] else [])
+        if patch["verification_status"] == "manual_review":
+            labels = {True: "pass (no new findings)", False: "new findings", None: "unavailable"}
+            out += [" · ".join(f"{tool}: {labels[patch['checks'][tool]]}" for tool in ("actionlint", "zizmor")), ""]
+        out += [f"- Check this: {_no_mentions(w)}" for w in patch["warnings"]] + ([""] if patch["warnings"] else [])
         for issue in patch["checks"]["new_issues"]:
             out.append(f"- {issue['tool']} line {issue['line']}: {_no_mentions(issue['message'])}")
     if result["verify"]:
