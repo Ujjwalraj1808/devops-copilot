@@ -149,16 +149,27 @@ def _job_range(lines: list[Line], step: range | None) -> range:
     return range(start, stop)
 
 
-def _without_recovered_dns(lines: list[Line], region: range) -> list[Line]:
-    """Mask only confirmed curl recoveries for matching. Keep the original excerpt and line numbers."""
+def _without_recovered_dns(lines: list[Line], region: range, exit_code: int | None) -> list[Line]:
+    """Mask recovered attempts for matching. Preserve original excerpts and line numbers."""
     candidates = lines.copy()
+    npm_warnings: list[int] = []
     pending: list[int] = []
     retrying = False
     for i in region:
         text = lines[i].text.strip()
-        if pending and (
-            i - pending[-1] > 10 or lines[i].step != lines[pending[-1]].step or text.startswith("##[group]")
-        ):
+        boundary = text.startswith(("##[group]", "##[error]")) or (
+            i > region.start and (lines[i].step, lines[i].job) != (lines[i - 1].step, lines[i - 1].job)
+        )
+        if boundary or re.match(r"npm (?:ERR!|error)(?:\s|$)", text, re.IGNORECASE):
+            npm_warnings.clear()
+        if re.match(r"npm warn network\b.*\bENOTFOUND\b", text, re.IGNORECASE):
+            npm_warnings.append(i)
+        elif npm_warnings and re.match(r"added \d+ packages?\b", text):
+            for index in npm_warnings:
+                candidates[index] = replace(lines[index], text="")
+            npm_warnings.clear()
+
+        if boundary or (pending and i - pending[-1] > 10):
             pending.clear()
             retrying = False
         if text.startswith("curl: (6) Could not resolve host"):
@@ -167,9 +178,14 @@ def _without_recovered_dns(lines: list[Line], region: range) -> list[Line]:
             pending.append(i)
             retrying = False
         elif pending:
+            # A shell trace may just be cleanup when curl's DNS exit code survives.
+            next_command = exit_code != 6 and re.match(
+                r"(?:\+ |\$ |> |\[command\]|Run )(?!curl\b)\S|(?:node|npm|python3?|bash|pytest)\s+\S", text
+            )
+            http_ok = re.match(r"HTTP(?:/[\d.]+)?\s+2\d\d\b", text)
             if re.search(
                 r"\bretry(?:ing)?(?:\s+#?\d+)?\s+(?:succeeded|successful|success|succeeds|ok)\b", text, re.IGNORECASE
-            ) or (retrying and re.match(r"HTTP(?:/[\d.]+)?\s+2\d\d\b", text)):
+            ) or (retrying and (http_ok or next_command)):
                 for index in pending:
                     candidates[index] = replace(lines[index], text="")
                 pending.clear()
@@ -394,7 +410,8 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     lines = parse(text)
     step = _step_range(lines, request)
     region = step or range(len(lines))
-    candidates = _without_recovered_dns(lines, region)
+    exit_code = _exit_code(lines, region)
+    candidates = _without_recovered_dns(lines, region, exit_code)
     first = _first_error(candidates, region)
     match = known_failures.find([line.text for line in candidates], step, job=_job_range(lines, step))
     centers = [
@@ -413,7 +430,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
         "status": "not_enough_evidence",
         "method": "rules",
         "failing_step": request.step or (lines[step[-1]].step if step else None),
-        "exit_code": _exit_code(lines, region),
+        "exit_code": exit_code,
         "first_error": shown_line(first) if first is not None else None,
         "known_failure": match.failure.id if match else None,
         "title": "Not enough evidence",

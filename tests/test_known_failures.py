@@ -176,3 +176,49 @@ def test_new_dns_failure_after_successful_retry():
 def test_success_for_another_host_does_not_erase_dns_failure():
     result = run(CURL + "curl: (6) Could not resolve host: other.example.org\nRetry 1 succeeded" + EXIT)
     assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 3
+
+
+RETRY = "Warning: Problem : timeout. Will retry in 1 seconds. 2 retries left.\n"
+NPM_DNS = "##[group]Run npm ci && npm test\n##[endgroup]\nnpm WARN network getaddrinfo ENOTFOUND registry.example.org\n"
+
+
+@pytest.mark.parametrize(
+    "command", ["+ node scripts/check.mjs", "[command]/usr/bin/node app.js", "node app.js", "$ npm test"]
+)
+def test_curl_retry_reaches_next_command(command):
+    result = run(CURL + RETRY + command + "\nRangeError: bad port 70000" + EXIT)
+    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["first_error"] == {"line": 6, "text": "RangeError: bad port 70000"}
+    assert result["evidence"] == [result["first_error"]]
+
+
+@pytest.mark.parametrize("added", ["added 42 packages, and audited 43 packages in 2s", "added 1 package in 1s"])
+def test_npm_install_recovers_after_warning(added):
+    result = run(NPM_DNS + added + "\nRangeError: bad port 70000" + EXIT)
+    assert result["known_failure"] is None and result["status"] == "not_enough_evidence"
+    assert result["first_error"]["line"] == 5 and result["evidence"] == [result["first_error"]]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        CURL + RETRY,
+        CURL + RETRY + "curl: (6) Could not resolve host: mirror.example.org\n+ node cleanup.js",
+        NPM_DNS + "npm ERR! code ENOTFOUND",
+        NPM_DNS + "npm ERR! network request failed\nadded 42 packages",
+        NPM_DNS + "npm WARN deprecated a package",
+    ],
+)
+def test_network_failure_without_recovery(text):
+    result = run(text + EXIT)
+    assert result["known_failure"] == "network-failure" and result["status"] == "diagnosed"
+
+
+def test_npm_later_dns_error_remains():
+    result = run(NPM_DNS + "added 25 packages\nnpm ERR! getaddrinfo ENOTFOUND other.example.org" + EXIT)
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 5
+
+
+def test_curl_dns_exit_code_survives_cleanup():
+    result = run(CURL + RETRY + "+ echo cleanup" + EXIT.replace("code 1", "code 6"))
+    assert result["known_failure"] == "network-failure" and result["evidence"][0]["line"] == 3
