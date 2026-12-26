@@ -463,3 +463,27 @@ def test_pr_metadata_full_budget():
     assert c["runner_image"] == "123 -> 456"
     assert len(h.requests[5:]) == 10
     assert sum(r.url.host == "api.github.com" for r in h.requests[5:]) == 9
+
+
+def test_vendor_manifests_never_suspected():
+    from devops_copilot import changes
+
+    assert not changes.suspects(
+        {"files": {"dependencies": ["node_modules/lib/package.json"]}},
+        {"evidence": [{"text": "npm error code ERESOLVE", "line": 1}]},
+    )
+
+
+def test_compiler_frame_follows_diagnostic():
+    assert "log line 2" in links("error[E0308]: mismatched types\n --> src/x.rs:3:12", ["crate/src/x.rs"])[0]
+
+
+def test_go_failure_with_detail():
+    assert (
+        "log line 2"
+        in links("--- FAIL: TestSum (0.00s)\n    sum_test.go:9: got 3, want 4\nFAIL", ["pkg/sum_test.go"])[0]
+    )
+
+
+def test_captured_compiler_frame_is_not_evidence():
+    assert not links("E   SyntaxError: invalid syntax\n--- Captured stdout call ---\n --> src/x.rs:3:12", ["src/x.rs"])

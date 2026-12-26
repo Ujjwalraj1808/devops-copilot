@@ -489,12 +489,23 @@ _BLOCK_EDGE = re.compile(
 
 
 def _nearby(lines: list[Line], bounds: range, centers: list[int]) -> list[dict]:
-    """Look back four contiguous lines for source frames and ESLint headers."""
+    """Check at most four adjacent lines on either side for source frames."""
     found = {}
     for i in centers[:MAX_EVIDENCE]:
         if i not in bounds:
             continue
         anchor = lines[i]
+        if _BLOCK_EDGE.match(anchor.text.strip()) or TEST_PASS.match(anchor.text.strip()):
+            continue
+        for j in range(i + 1, min(i + 5, bounds.stop)):
+            row = lines[j]
+            text = row.text[:MAX_EXCERPT_LINE].strip()
+            if (row.job, row.step) != (anchor.job, anchor.step) or row.n - anchor.n != j - i:
+                break
+            if text.startswith("--> "):
+                found[row.n] = {"text": text, "line": row.n}
+            if text:
+                break
         for j in range(i, max(bounds.start - 1, i - 5), -1):
             row = lines[j]
             text = row.text[:MAX_EXCERPT_LINE].strip()

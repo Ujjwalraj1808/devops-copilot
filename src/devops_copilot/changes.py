@@ -199,7 +199,7 @@ def _settings(text: str, failed: dict) -> tuple[dict[str, str], set[str]]:
 def _workflow_changes(before: str, after: str, job: dict) -> tuple[list[str], list[str]]:
     old, _ = _settings(before, {})
     new, linked = _settings(after, job)
-    changes = []
+    changes: list[str] = []
     relevant = []
     for key, value in new.items():
         if key not in old or value == old[key]:
@@ -252,8 +252,8 @@ def _resolve(location: str, paths: list[str]) -> str | None:
 
 
 def _locations(files: dict, rows: list[dict]) -> dict[str, int]:
-    paths = [p for names in files.values() for p in names if not _vendor(p)]
-    found = {}
+    paths = [p for names in files.values() for p in names]
+    found: dict[str, int] = {}
     for row in rows:
         locations = [row["path"]] if "path" in row else [m[1] or m[2] for m in _LOCATION.finditer(row["text"])]
         for location in locations:
@@ -265,7 +265,7 @@ def _locations(files: dict, rows: list[dict]) -> dict[str, int]:
 
 def suspects(comparison: dict, result: dict, nearby: list[dict] | None = None) -> list[str]:
     """Use bounded diagnostic context, never upgrade the diagnosis."""
-    files = comparison.get("files", {})
+    files = {group: [p for p in paths if not _vendor(p)] for group, paths in comparison.get("files", {}).items()}
     proof = "\n".join(e["text"] for e in result["evidence"])
     if result.get("first_error"):
         proof += "\n" + result["first_error"]["text"]
