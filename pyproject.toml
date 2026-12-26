@@ -8,15 +8,15 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "chromadb==1.5.9",
-    "fastapi==0.165.2",
-    "google-genai==3.8.0",
+    "fastapi==0.168.1",
+    "google-genai==3.10.0",
     "httpx==0.29.0",
     "httpx2==2.18.1",
-    "pypdf==7.3.1",
+    "pypdf==7.4.0",
     "PyYAML==6.0.4",
     "ruamel.yaml==0.19.1",
     "rank-bm25==0.2.2",
-    "uvicorn==0.56.0",
+    "uvicorn==0.57.0",
     "zizmor==1.33.1",
     "prometheus-client==0.27.0",
 ]
@@ -40,9 +40,9 @@ dev = [
     "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pytest==9.2.0",
-    "pytest-cov==7.0.0",
+    "pytest-cov==7.1.0",
     "python-dotenv==1.2.4",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "types-PyYAML==6.0.12.20261206",
 ]
 
