@@ -1,24 +1,20 @@
 # PROJECT_FACTS: DevOps Copilot
 
-Factual record for GitHub, LinkedIn and the resume. Every number below was measured on 2026-12-08 on the dev laptop
-(Windows 11, i5-1135G7 4 cores, 16 GB RAM, no GPU, Docker Desktop 29.8.2) unless stated otherwise, with the method
-next to it. "Before" = the project as found (git commit `a5df2b7`); "after" = branch `upgrade/modernize`.
-Anything not measured says **not measured**. Test counts and coverage below are from that date; current ones are in
-UPGRADE_PROGRESS.md.
+## Current scope
 
-## What it is
+DevOps Copilot diagnoses GitHub Actions failures from pasted logs, files or run URLs. It combines 37 rules with
+language and tool parsers. It can return a symptom or abstain. Run comparisons suggest possible links without
+changing confidence. The CLI, web app, Action and MCP server share the diagnosis code.
 
-**One line:** A docs-grounded DevOps assistant that answers GitHub Actions and Docker questions from the
-official documentation with numbered citations, analyzes GitHub Actions workflows, and keeps answering by failing
-over between Gemini, Groq and a local Ollama model.
+Workflow checks use actionlint, zizmor and the vendored WorkflowTrim detector. Static checks cannot establish
+that a proposed fix works. Documentation search checks citation numbers against retrieved pages.
+See the [README](README.md) for current commands, limitations and regression results.
 
-**One paragraph:** DevOps Copilot is a FastAPI web app with a streaming chat UI. For DevOps questions it runs hybrid
-retrieval (Gemini embeddings in ChromaDB + BM25, merged with Reciprocal Rank Fusion) over the official GitHub Actions
-and Docker docs and answers only from the retrieved text, with every claim cited `[n]` and the citations checked
-against the sources. A pasted workflow is analyzed with actionlint and a vendored WorkflowTrim detector that proposes
-a safe automatic repair as a diff. It also routes web, code, file and general questions with heuristics, stores
-conversations in SQLite, and sends chat through a provider chain (Gemini → Groq → Ollama) with a cool-down, so the
-app keeps answering when a free-tier provider is overloaded or out of quota.
+## Historical measurements and implementation notes
+
+The rest of this document records the 2026-12-08 baseline and later dated experiments on a Windows 11
+development laptop. These numbers describe the revisions measured at that time. Use the latest CI run for
+current test counts and coverage. The original baseline was commit `a5df2b7` on the path to `upgrade/modernize`.
 
 ## Tech stack and tools
 
@@ -58,7 +54,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - Docker image + Compose one-command run; CI with lint, type check, tests + coverage floor, dependency audit, image
   smoke test, Trivy scan
 
-- CI failure doctor: log or run URL in, failing step, cause, log lines and checked fix out; 34 known failures as data
+- CI failure doctor: log or run URL in, failing step, cause, log lines and checked fix out
 - Security findings with zizmor next to actionlint and WorkflowTrim
 - Command line tool, GitHub Action and read-only MCP server on the same core
 - Token-protected Prometheus metrics, optional Grafana profile, time budget across LLM providers
@@ -71,7 +67,7 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 - Kubernetes / Terraform / Helm — none in this project
 - Fresh UI screenshots (existing ones predate the redesign)
 
-## Measured numbers
+## Historical measurements
 
 | Metric | Value | How it was measured |
 |---|---|---|
@@ -108,8 +104,8 @@ app keeps answering when a free-tier provider is overloaded or out of quota.
 
 | Metric | Value | How it was measured |
 |---|---|---|
-| Failure diagnosis, rules only | cause correct 34/34 on dev logs, 5/22 on holdout logs (1 wrong, 16 without a cause) | `eval/run_failures.py`, 58 synthetic logs, keyword check |
-| Failure diagnosis, rules + LLM | cause correct 34/34 (dev), 22/22 (holdout) | same with `--llm`, `gemini-3.5-flash-lite`, one run |
+| Failure diagnosis, historical scorer v1, rules only | cause correct 34/34 on dev logs, 5/22 on holdout logs (1 wrong, 16 without a cause) | `eval/run_failures.py`, 58 synthetic logs, keyword check |
+| Failure diagnosis, historical scorer v1, rules + LLM | cause correct 34/34 (dev), 22/22 (holdout) | same with `--llm`, `gemini-3.5-flash-lite`, one run |
 | Right page in the top 6, 80 questions | vector 99%, BM25 72%, hybrid 98% (MRR 0.95 / 0.52 / 0.86) | `eval/run_docs.py`, index of 2,219 chunks |
 | Docs answers, 64 harder questions | 42/50 answered, 130/144 cited sentences supported (LLM judge), 14/14 near-misses refused, 1/10 injections worked | `eval/run_docs.py --answers`, one run |
 
