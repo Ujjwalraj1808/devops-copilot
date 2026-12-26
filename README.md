@@ -37,7 +37,7 @@ For the web app, set up your keys and start it:
 
 ```bash
 python scripts/configure.py                               # Windows: py scripts\configure.py
-uv run uvicorn devops_copilot.app:app --env-file .env     # http://127.0.0.1:8000
+uv run --env-file .env python -m devops_copilot.serve
 ```
 
 `configure.py` asks for a free [Gemini key](https://aistudio.google.com/apikey) and an optional free
@@ -270,6 +270,7 @@ and never logged.
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `PORT` | `8000` | Local server and Compose host port. The container listens on 8000. |
 | `GEMINI_API_KEY` | – | Gemini key (AI Studio). Needed for docs search (embeddings) and web search. |
 | `GROQ_API_KEY` | – | Optional. Enables Groq in the chain. |
 | `LLM_PROVIDERS` | `gemini,groq,ollama` | Order of the chat chain; unconfigured providers are skipped. |
