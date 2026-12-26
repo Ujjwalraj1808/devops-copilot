@@ -14,6 +14,7 @@ Every /chat, /upload, /diagnose and /analyze request ends with one JSON log line
 citation_ok, tokens when the API reported them). User messages, file contents and the API key are never logged.
 """
 
+import asyncio
 import base64
 import binascii
 import json
@@ -115,6 +116,26 @@ class RateLimiter:
         return True
 
 
+PURGE_INTERVAL_SECONDS = 3600
+
+
+def _purge(database: store.ConversationStore) -> None:
+    purged = database.purge_older_than(config.CONVERSATION_RETENTION_DAYS, time.time())
+    if purged:
+        log.info("purged", extra={"fields": {"conversations_purged": purged}})
+
+
+async def _retention(database: store.ConversationStore, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=PURGE_INTERVAL_SECONDS)
+        except TimeoutError:
+            try:
+                await asyncio.to_thread(_purge, database)
+            except sqlite3.Error:
+                log.warning("Conversation retention failed. Will retry next interval.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     configure_logging()
@@ -122,10 +143,14 @@ async def lifespan(app: FastAPI):
     app.state.sessions = chat.Sessions()
     app.state.rate_limiter = RateLimiter()
     app.state.store = store.ConversationStore(config.ASSISTANT_DB)
-    purged = app.state.store.purge_older_than(config.CONVERSATION_RETENTION_DAYS, time.time())
-    if purged:
-        log.info("purged", extra={"fields": {"conversations_purged": purged}})
-    yield
+    _purge(app.state.store)
+    stop = asyncio.Event()
+    task = asyncio.create_task(_retention(app.state.store, stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        await task
 
 
 app = FastAPI(title="DevOps Copilot", lifespan=lifespan)
