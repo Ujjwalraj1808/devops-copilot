@@ -1,4 +1,15 @@
-# Public CI logs for independent evaluation
+# Public CI logs
+
+## Reviewed development corpus
+
+The supplied `dev/cases.jsonl` references 19 gzip logs. Its labels are AI drafts awaiting human verification.
+The scorer displays this set as **real dev**. It was used for parser development.
+The ordinary rules-only check includes real dev. A model run on this corpus requires explicit selection.
+
+- `uv run python eval/run_failures.py --set real-dev --check` runs the rules locally without writing results.
+- `uv run python eval/run_failures.py --set real-dev --llm --pause 5` compares the rules and the configured provider. It writes `dev/results-v2.md` and sends redacted excerpts externally. Review them first. Expect 19 logical model requests. Retries and provider fallbacks can increase the number of HTTP requests. Both scorer versions reuse each response.
+
+## New cases awaiting human labels
 
 Start with a public GitHub Actions log saved outside this checkout. Run
 `uv run python scripts/import_real_log.py /path/to/run.log case-id` from the project root.

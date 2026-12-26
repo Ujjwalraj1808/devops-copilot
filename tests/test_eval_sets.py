@@ -119,3 +119,45 @@ def test_v2_crash_loop_verbs(verb):
         "evidence": [],
     }
     assert run_failures.score(case, result)["correct"]
+
+
+def test_real_dev_eval(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_failures.py", "--set", "real-dev", "--check"])
+    assert run_failures.main() == 0
+    text = capsys.readouterr().out
+    assert "real dev" in text and "16/16" in text and "3/3" in text and "holdout" not in text
+
+
+def test_real_dev_fake_llm_only(monkeypatch, tmp_path):
+    calls = []
+
+    def fake(*args):
+        calls.append(1)
+        return iter(['{"enough_evidence": false}'])
+
+    monkeypatch.setattr(providers, "stream", fake)
+    dest = tmp_path / "scores.md"
+    monkeypatch.setattr(run_failures, "REAL_RESULTS", dest, raising=False)
+    monkeypatch.setattr(sys, "argv", ["run_failures.py", "--set", "real-dev", "--llm"])
+    assert run_failures.main() == 0
+    assert len(calls) == 19 and "Rules + LLM, scorer v2, real dev" in dest.read_text(encoding="utf8")
+
+
+def test_reject_external_case_path(tmp_path):
+    with pytest.raises(ValueError, match="real dev"):
+        run_failures.public_text({"id": "example", "log": "../other.log.gz"})
+
+
+def test_real_dev_wrong_or_invented_cause_fails(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["run_failures.py", "--set", "real-dev", "--check"])
+    original = run_failures.run
+
+    def broken(*args):
+        rows = original(*args)
+        for row in rows:
+            if row["quiet"] is True:
+                row["quiet"] = False
+        return rows
+
+    monkeypatch.setattr(run_failures, "run", broken)
+    assert run_failures.main() == 1
