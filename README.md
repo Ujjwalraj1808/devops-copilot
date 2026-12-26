@@ -9,6 +9,11 @@ it can say **not enough evidence**. Run URLs can also show what changed since a 
 Use the [CLI](#command-line), web app, [GitHub Action](#github-action) or [MCP server](#mcp-server).
 The local example below needs no token, AI provider or docs index. Static checks cannot guarantee a green rerun.
 
+![Job summary with the failing step, the missing Python module, the log line and the file that changed](docs/screenshots/failure-doctor.png)
+
+The report above is from a [real run](https://github.com/Ujjwalraj1808/devops-copilot/actions/runs/51993971875) that was
+broken on purpose. It used the built-in rules, without an AI key.
+
 ## Quick start
 
 Install [uv](https://docs.astral.sh/uv/) and Git. The project uses Python 3.12.
