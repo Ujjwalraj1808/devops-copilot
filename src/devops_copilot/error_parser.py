@@ -16,6 +16,7 @@ class Diagnostic:
     line: int | None = None
     symbol: str | None = None
     classification: str = "symptom"
+    related: int | None = None
 
 
 # Each search is anchored to compiler or exception output, never arbitrary prose.
@@ -85,6 +86,12 @@ def _parse(text: str) -> Diagnostic | None:
 
     if symbol := SYMBOL.search(error.message):
         error.symbol = symbol[1]
+    if error.type == "Go compile" and re.search(
+        r"imported and not used|\((?:typecheck|revive|staticcheck|govet|unused|errcheck)\)$", error.message
+    ):
+        error.classification = "cause"
+    if error.type == "SyntaxError":
+        error.classification = "cause"
     if error.type in {"AssertionError", "AssertionException"}:
         return error
     if error.type == "ModuleNotFoundError" and re.fullmatch(r"[\w.]+", error.message):
@@ -168,6 +175,67 @@ def mask_retries(lines: list["Line"], region: range) -> None:
             start = i + 1
 
 
+def _tool_error(text: str, previous: str, following: str, exit_one: bool) -> Diagnostic | None:
+    """Use paired tool markers where a single line would also match healthy output."""
+    if text.startswith("error: ") and re.match(r"--> .+\.rs:\d+:\d+", following):
+        return Diagnostic("rustc", text[7:], classification="cause")
+    if re.fullmatch(r"[\w-]+(?:@[\w.+-]+)? requires rustc \d+\.\d+(?:\.\d+)?", text):
+        return Diagnostic("Cargo", text, classification="cause")
+    if text.startswith("AssertionError") and "Parsing error: " in text:
+        return Diagnostic("Parsing error", text.split("Parsing error: ", 1)[1], classification="cause")
+    if re.match(r"(?:E\s+)?Failed: Timeout .+ from pytest-timeout", text):
+        return Diagnostic("pytest-timeout", text, classification="cause")
+    if re.match(r"[1-9]\d* files? would be reformatted\b", text):
+        return Diagnostic("Black", text, classification="cause")
+    if re.match(r"- hook id: \S+", text) and re.search(r"\.{3,}Failed$", previous):
+        return Diagnostic("Failed hook", text, symbol=text.split()[-1], classification="cause")
+    if re.match(r"curl: \((?:5|7|18|28|35|52|55|56|60)\) .+", text):
+        return Diagnostic("curl network failure", text, classification="cause")
+    if text.startswith("failed to copy: httpReadSeeker:") and re.search(
+        r"docker image|pulling from", previous + " " + following, re.IGNORECASE
+    ):
+        return Diagnostic("Docker image pull", text, classification="cause")
+    if exit_one and re.match(
+        r"(?:Please (?:add|update|provide|set|remove) |(?i:(?:error|fatal): (?:missing required |invalid configuration|no such file|expected .+ but got )))\S",
+        text,
+    ):
+        return Diagnostic("Script error", text, classification="cause")
+    return None
+
+
+class Build:
+    """State confined to one step. A warning requires an explicit fatal compiler flag."""
+
+    def __init__(self) -> None:
+        self.warning: tuple[int, str] | None = None
+        self.gradle = False
+        self.depth = -1
+
+    def observe(self, i: int, line: str) -> tuple[int, Diagnostic] | None:
+        text = line.strip()
+        if re.match(r"\[WARNING\] .+\.java:\[\d+,\d+\] \[\w+\]", text):
+            self.warning = self.warning or (i, text)
+        elif self.warning and re.search(r"warnings found and -Werror specified", text):
+            n, warning = self.warning
+            self.warning = None
+            return i, Diagnostic(
+                "Maven -Werror", warning + " (warnings treated as errors)", classification="cause", related=n
+            )
+        if text == "* What went wrong:":
+            self.gradle = True
+            self.depth = -1
+        elif text.startswith(("* ", "BUILD ")):
+            self.gradle = False
+        elif self.gradle and text.startswith("> "):
+            depth = len(line) - len(line.lstrip())
+            if depth >= self.depth and not re.match(
+                r"> (?:Execution failed|Could not (?:resolve|determine|download)|Run with)", text
+            ):
+                self.depth = depth
+                return i, Diagnostic("Gradle", text[2:], classification="cause")
+        return None
+
+
 # Match a terminal diagnostic, or one connected to a failure summary from the same tool.
 RECOVERY = re.compile(
     r"^(?:--- PASS:|PASS\b|ok\b|test .+ \.\.\. ok\b)|\b(?:continuing without|falling back to|retry succeeded)\b",
@@ -183,7 +251,7 @@ def _family(error: Diagnostic) -> str:
         return "go"
     if error.type.startswith("E0") or error.type in {"linker", "rustc"}:
         return "rust"
-    if error.type in {"javac", "Maven", "Gradle"}:
+    if error.type in {"javac", "Maven", "Gradle", "Maven -Werror"}:
         return "java"
     if error.type.startswith("TS"):
         return "ts"
@@ -199,6 +267,7 @@ def find(lines: list["Line"], region: range) -> tuple[int, Diagnostic] | None:
 
     pending: list[tuple[int, Diagnostic]] = []
     header = False
+    build = Build()
     summary = ""
 
     def discard() -> None:
@@ -217,25 +286,60 @@ def find(lines: list["Line"], region: range) -> tuple[int, Diagnostic] | None:
         if header:
             continue
         if RECOVERY.search(text):
+            build = Build()
             discard()
             summary = ""
             continue
-        if re.match(r"error: (?:could not compile|aborting due to)", text):
+        if observation := build.observe(i, lines[i].text[:400]):
+            discard()
+            pending.append(observation)
+            summary = ""
+            continue
+        if (
+            pending
+            and text.startswith("FAILED ")
+            and pending[-1][1].type == "pytest-timeout"
+            and "from pytest-timeout" in text
+        ):
+            summary = "pytest-timeout"
+        elif text.startswith("##[error]prek exited"):
+            summary = "Failed hook"
+        elif text.startswith("Error: exec:") and pending and pending[-1][1].type == "Parsing error":
+            summary = "Parsing error"
+        elif re.match(r"error: (?:could not compile|aborting due to)", text):
             summary = "rust"
-        elif re.match(r"(?:\[ERROR\] )?(?:BUILD FAIL|Compilation failure)", text):
+        elif re.match(r"(?:\[(?:ERROR|INFO)\] )?(?:BUILD FAIL|Compilation failure)", text):
             summary = "java"
         elif text.startswith(("--- FAIL:", "FAIL\t")) and pending and pending[-1][1].type == "data race":
             summary = "go"
         elif re.match(r"Found \d+ errors?", text):
             summary = "ts"
-        elif OTHER_FAILURE.match(text):
+        elif OTHER_FAILURE.match(text) and not text.startswith("ERROR:"):
             discard()
             summary = ""
             continue
-        elif error := _parse(text):
+        elif error := _tool_error(
+            text,
+            body(i - 1) if i > region.start else "",
+            body(i + 1) if i + 1 < region.stop else "",
+            i == region.stop - 2
+            and bool(re.fullmatch(r"(?:##\[error\])?Process completed with exit code 1\.?", body(i + 1))),
+        ) or _parse(text):
+            if (
+                pending
+                and error.classification == "symptom"
+                and pending[-1][1].type in {"Maven -Werror", "Parsing error", "Gradle", "pytest-timeout"}
+                and error.type in {"Error", "javac", "Gradle"}
+            ):
+                continue
             if pending and _family(pending[-1][1]) != _family(error):
                 discard()
+            if error.type == "Failed hook":
+                error.related = i - 1
             pending.append((i, error))
+            summary = ""
+        elif text.startswith("ERROR:"):
+            discard()
             summary = ""
         if summary and pending and _family(pending[-1][1]) != summary:
             discard()

@@ -145,6 +145,13 @@ def _step_range(lines: list[Line], request: Request) -> range | None:
         if lines[start].text.startswith("##[group]Run "):
             break
         start -= 1
+    # Annotation batches can put the compiler detail after the first error marker.
+    while (
+        marker + 1 < len(lines)
+        and lines[marker + 1].text.startswith("##[error]")
+        and (lines[marker + 1].job, lines[marker + 1].step) == (lines[marker].job, lines[marker].step)
+    ):
+        marker += 1
     return range(start, marker + 1)
 
 
@@ -221,6 +228,9 @@ def _first_error(lines: list[Line], region: range) -> int | None:
             in_header = False
         elif (
             in_header
+            or re.match(
+                r"^\s*(?:DeprecationWarning|Deprecated:|Compiling |plugins:|\[WARNING\]|warning:)", text, re.IGNORECASE
+            )
             or HEADING_RE.match(text)
             or not logtext.is_error(text)
             or WARNING_RE.search(text)
@@ -499,6 +509,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
         index, error = parsed
         centers.append(index)
         result["error"] = asdict(error)
+        result["error"].pop("related")
         if not match or match.failure.id in {"typescript-errors", "tests-failed", "docker-build-step-failed"}:
             if error.classification == "cause":
                 result.update(
@@ -511,6 +522,9 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
                 )
             if not match or error.classification == "cause":
                 result["evidence"] = [shown_line(index)]
+                if error.related is not None:
+                    result["evidence"].append(shown_line(error.related))
+                    centers.append(error.related)
                 result["checks"]["evidence"] = True
                 result["first_error"] = shown_line(index)
     if not centers:  # nothing that looks like an error: do not spend an LLM call on guessing
