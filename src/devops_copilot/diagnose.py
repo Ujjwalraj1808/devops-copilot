@@ -522,9 +522,8 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
                 )
             if not match or error.classification == "cause":
                 result["evidence"] = [shown_line(index)]
-                if error.related is not None:
-                    result["evidence"].append(shown_line(error.related))
-                    centers.append(error.related)
+                result["evidence"].extend(shown_line(j) for j in error.related)
+                centers.extend(error.related)
                 result["checks"]["evidence"] = True
                 result["first_error"] = shown_line(index)
     if not centers:  # nothing that looks like an error: do not spend an LLM call on guessing

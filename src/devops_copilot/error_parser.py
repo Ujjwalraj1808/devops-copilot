@@ -16,7 +16,7 @@ class Diagnostic:
     line: int | None = None
     symbol: str | None = None
     classification: str = "symptom"
-    related: int | None = None
+    related: tuple[int, ...] = ()
 
 
 # Each search is anchored to compiler or exception output, never arbitrary prose.
@@ -177,7 +177,7 @@ def mask_retries(lines: list["Line"], region: range) -> None:
 
 def _tool_error(text: str, previous: str, following: str, exit_one: bool) -> Diagnostic | None:
     """Use paired tool markers where a single line would also match healthy output."""
-    if text.startswith("error: ") and re.match(r"--> .+\.rs:\d+:\d+", following):
+    if text.startswith("error: ") and "previous error" not in text and re.match(r"--> .+\.rs:\d+:\d+", following):
         return Diagnostic("rustc", text[7:], classification="cause")
     if re.fullmatch(r"[\w-]+(?:@[\w.+-]+)? requires rustc \d+\.\d+(?:\.\d+)?", text):
         return Diagnostic("Cargo", text, classification="cause")
@@ -219,7 +219,7 @@ class Build:
             n, warning = self.warning
             self.warning = None
             return i, Diagnostic(
-                "Maven -Werror", warning + " (warnings treated as errors)", classification="cause", related=n
+                "Maven -Werror", warning + " (warnings treated as errors)", classification="cause", related=(n,)
             )
         if text == "* What went wrong:":
             self.gradle = True
@@ -228,8 +228,13 @@ class Build:
             self.gradle = False
         elif self.gradle and text.startswith("> "):
             depth = len(line) - len(line.lstrip())
-            if depth >= self.depth and not re.match(
-                r"> (?:Execution failed|Could not (?:resolve|determine|download)|Run with)", text
+            if (
+                depth >= self.depth
+                and re.search(
+                    r"(?i)not found|does not exist|could not find|received status code|refused|timed out|out of memory|requires |unsupported |permission denied|unknown host|incompatible |no matching |missing |invalid |cannot find|unable to find",
+                    text,
+                )
+                and not re.match(r"> (?:Execution failed|Could not (?:resolve|determine|download)|Run with)", text)
             ):
                 self.depth = depth
                 return i, Diagnostic("Gradle", text[2:], classification="cause")
@@ -335,7 +340,16 @@ def find(lines: list["Line"], region: range) -> tuple[int, Diagnostic] | None:
             if pending and _family(pending[-1][1]) != _family(error):
                 discard()
             if error.type == "Failed hook":
-                error.related = i - 1
+                error.related = (i - 1,)
+                if error.symbol == "codespell":
+                    for j in range(i + 1, min(i + 16, region.stop)):
+                        detail = body(j)
+                        if re.search(r"\.{3,}(?:Passed|Skipped|Failed)", detail):
+                            break
+                        if re.fullmatch(r".+:\d+:\s+\S+\s+==>\s+.+", detail):
+                            error.message += f" - {detail}"
+                            error.related += (j,)
+                            break
             pending.append((i, error))
             summary = ""
         elif text.startswith("ERROR:"):

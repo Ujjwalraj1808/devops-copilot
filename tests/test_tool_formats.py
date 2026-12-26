@@ -105,3 +105,24 @@ def test_script_specific_error():
 def test_noise_never_first_without_diagnostic():
     result = run("plugins: error-1\nCompiling errors v3\n[WARNING] error\nDeprecationWarning: error" + EXIT)
     assert result["first_error"]["line"] == 5
+
+
+def test_codespell_proof_stops_at_next_hook():
+    text = "Spell check........Failed\n- hook id: codespell\n- exit code: 65\n\nnotes.md:7: doen ==> done\nlint........Passed"
+    got = run(text + EXIT)
+    assert "doen ==> done" in got["root_cause"]
+    assert {e["line"] for e in got["evidence"]} == {1, 2, 5}
+    assert (
+        "doen"
+        not in run(
+            "Spell check........Failed\n- hook id: codespell\nlint........Passed\nnotes.md:7: doen ==> done" + EXIT
+        )["root_cause"]
+    )
+
+
+def test_gradle_does_not_promote_generic_failure():
+    assert run("* What went wrong:\n> Build failed\n* Try:" + EXIT)["status"] == "not_enough_evidence"
+
+
+def test_compiler_summary_is_not_a_diagnostic():
+    assert run("error: aborted due to previous error\n  --> file.rs:7:2" + EXIT)["status"] == "not_enough_evidence"
