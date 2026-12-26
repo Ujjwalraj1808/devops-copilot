@@ -232,15 +232,16 @@ def _locations(files: dict, rows: list[dict]) -> dict[str, int]:
     paths = [p for names in files.values() for p in names if not _vendor(p)]
     found = {}
     for row in rows:
-        for match in _LOCATION.finditer(row["text"]):
-            path = _resolve(match[1] or match[2], paths)
+        locations = [row["path"]] if "path" in row else [m[1] or m[2] for m in _LOCATION.finditer(row["text"])]
+        for location in locations:
+            path = _resolve(location, paths)
             if path:
                 found.setdefault(path, row["line"])
     return found
 
 
-def suspects(comparison: dict, result: dict) -> list[str]:
-    """Use only cited diagnostic lines, never upgrade the diagnosis."""
+def suspects(comparison: dict, result: dict, nearby: list[dict] | None = None) -> list[str]:
+    """Use bounded diagnostic context, never upgrade the diagnosis."""
     files = comparison.get("files", {})
     proof = "\n".join(e["text"] for e in result["evidence"])
     if result.get("first_error"):
@@ -250,7 +251,7 @@ def suspects(comparison: dict, result: dict) -> list[str]:
         rows.append(result["first_error"])
     if not rows and len(result.get("excerpt", [])) == 1:
         rows = result["excerpt"]
-    locations = _locations(files, rows)
+    locations = _locations(files, nearby if nearby is not None else rows)
     reasons = [f"Possible: {path} changed and log line {n} points there." for path, n in locations.items()]
     # A relative import or a manifest from a different ecosystem is weak evidence.
     manifests: set[str] = set()

@@ -475,14 +475,43 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     """The whole pipeline. Returns the result that the API, the UI and the CLI show."""
     from devops_copilot import changes
 
-    result = _diagnose_log(request, retriever, use_llm, stats)
+    nearby: list[dict] | None = [] if request.comparison is not None else None
+    result = _diagnose_log(request, retriever, use_llm, stats, nearby)
     if request.comparison is not None:
-        result["comparison"] = {**request.comparison, "suspects": changes.suspects(request.comparison, result)}
+        result["comparison"] = {**request.comparison, "suspects": changes.suspects(request.comparison, result, nearby)}
         result["comparison"]["markdown"] = changes.markdown(result["comparison"])
     return result
 
 
-def _diagnose_log(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
+_BLOCK_EDGE = re.compile(
+    r"^(?:##\[group\]|--- (?:PASS|FAIL):|PASS(?:ED)?\b|FAIL(?:ED)?\b|[✓✔✕✗]|___|===|[- ]*Captured |test .* \.\.\. ok\b)|\bPASSED$"
+)
+
+
+def _nearby(lines: list[Line], bounds: range, centers: list[int]) -> list[dict]:
+    """Look back four contiguous lines for source frames and ESLint headers."""
+    found = {}
+    for i in centers[:MAX_EVIDENCE]:
+        if i not in bounds:
+            continue
+        anchor = lines[i]
+        for j in range(i, max(bounds.start - 1, i - 5), -1):
+            row = lines[j]
+            text = row.text[:MAX_EXCERPT_LINE].strip()
+            if row.step != anchor.step or row.job != anchor.job or anchor.n - row.n != i - j:
+                break
+            if _BLOCK_EDGE.match(text) or TEST_PASS.match(text):
+                break
+            if j == i or re.search(r"""File\s+["']""", text):
+                found[row.n] = {"text": text, "line": row.n}
+            elif j == i - 1 and re.match(r"^\s*\d+:\d+\s+error\b", anchor.text) and re.fullmatch(r"\S+\.\w+", text):
+                found[row.n] = {"path": text, "text": text, "line": row.n}
+    return list(found.values())
+
+
+def _diagnose_log(
+    request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict, nearby: list[dict] | None
+) -> dict:
     text, removed = redact.redact(normalize(request.text))
     note, more = redact.redact(request.note)
     workflow = None
@@ -499,6 +528,7 @@ def _diagnose_log(request: Request, retriever: retrieval.Retriever, use_llm: boo
         # With no runner marker, only consider the final run block for generic errors.
         start = next((i for i in reversed(region) if lines[i].text.startswith("##[group]Run ")), region.start)
         region = range(start, region.stop)
+    bounds = region
     region = _scope_summary(candidates, region)
     error_parser.mask_retries(candidates, region)
     parsed = error_parser.find(candidates, region)
@@ -588,6 +618,8 @@ def _diagnose_log(request: Request, retriever: retrieval.Retriever, use_llm: boo
                 centers.extend(error.related)
                 result["checks"]["evidence"] = True
                 result["first_error"] = shown_line(index)
+    if nearby is not None:
+        nearby.extend(_nearby(candidates, bounds, centers or ([bounds.start] if len(bounds) == 1 else [])))
     if not centers:  # nothing that looks like an error: do not spend an LLM call on guessing
         result["fix"] = "Paste the whole log of the failed step, including the lines before the final error."
         result["excerpt"] = [shown_line(i) for i in _excerpt(lines, [], region)][-40:]

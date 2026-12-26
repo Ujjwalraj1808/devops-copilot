@@ -339,3 +339,31 @@ def test_locations(text, path):
 )
 def test_ambiguous_or_vendor(text, paths):
     assert not links(text, paths)
+
+
+def test_nearby_frame_and_eslint():
+    log = 'heading\nE  File "/home/runner/work/app/app/tests/test_x.py", line 18\nE     value=]\nE           ^\nE\nE   SyntaxError: invalid syntax'
+    assert "log line 2" in links(log, ["tests/test_x.py"])[0]
+    lint = "lint\n/home/runner/work/app/app/src/a.js\n   3:4  error  bad  x\n✖ 1 problem (1 error, 0 warnings)"
+    assert "log line 2" in links(lint, ["src/a.js"])[0]
+
+
+@pytest.mark.parametrize(
+    "middle",
+    [
+        "--- PASS: TestX",
+        "✓ ok",
+        "PASSED tests/test_x.py::test_x",
+        "##[group]Run build\n##[endgroup]",
+        "x\n" * 6,
+        "___ test_other ___",
+    ],
+)
+def test_context_boundaries(middle):
+    log = f'File "src/a.py", line 1\n{middle}\nE   SyntaxError: invalid syntax'
+    assert not links(log, ["src/a.py"])
+
+
+def test_captured_frame():
+    log = 'E   assert 1 == 2\n---- Captured log call ----\nFile "src/a.py", line 1\nFAILED tests/a.py::test_a'
+    assert not links(log, ["src/a.py"])
