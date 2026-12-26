@@ -1,0 +1,30 @@
+name: Live test
+on:
+  pull_request:
+    paths: [live-test/**, .github/workflows/live-test.yml]
+permissions: {}
+concurrency:
+  group: live-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Print the report
+        run: python3 live-test/report.py
+  explain-failure:
+    needs: [report]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: Ujjwalraj1808/devops-copilot@33104513c87a4ad6794d42855206173919901756
