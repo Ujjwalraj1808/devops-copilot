@@ -3,7 +3,9 @@
 ## Reviewed development corpus
 
 The supplied `dev/cases.jsonl` references 19 gzip logs. Its labels are AI drafts awaiting human verification.
-The scorer displays this set as **real dev**. It was used for parser development.
+The scorer displays these development logs as **real dev**. The labels are AI drafts.
+The parser was developed on these examples. The 16/16 cause matches measure keyword agreement
+on this set and cannot establish accuracy on unseen logs. The three symptom cases are scored separately.
 The ordinary rules-only check includes real dev. A model run on this corpus requires explicit selection.
 
 - `uv run python eval/run_failures.py --set real-dev --check` runs the rules locally without writing results.
