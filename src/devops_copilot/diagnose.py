@@ -87,6 +87,7 @@ class Request:
     step: str | None = None  # known from the GitHub API
     step_started: str | None = None
     step_completed: str | None = None
+    comparison: dict | None = None
 
 
 # --- (b) structure of the log ---
@@ -472,6 +473,56 @@ def _test_failure(lines: list[Line], region: range, index: int) -> tuple[dict[st
 
 def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
     """The whole pipeline. Returns the result that the API, the UI and the CLI show."""
+    from devops_copilot import changes
+
+    nearby: list[dict] | None = [] if request.comparison is not None else None
+    result = _diagnose_log(request, retriever, use_llm, stats, nearby)
+    if request.comparison is not None:
+        result["comparison"] = {**request.comparison, "suspects": changes.suspects(request.comparison, result, nearby)}
+        result["comparison"]["markdown"] = changes.markdown(result["comparison"])
+    return result
+
+
+_BLOCK_EDGE = re.compile(
+    r"^(?:##\[group\]|--- (?:PASS|FAIL):|PASS(?:ED)?\b|FAIL(?:ED)?\b|[✓✔✕✗]|___|===|[- ]*Captured |test .* \.\.\. ok\b)|\bPASSED$"
+)
+
+
+def _nearby(lines: list[Line], bounds: range, centers: list[int]) -> list[dict]:
+    """Check at most four adjacent lines on either side for source frames."""
+    found = {}
+    for i in centers[:MAX_EVIDENCE]:
+        if i not in bounds:
+            continue
+        anchor = lines[i]
+        if _BLOCK_EDGE.match(anchor.text.strip()) or TEST_PASS.match(anchor.text.strip()):
+            continue
+        for j in range(i + 1, min(i + 5, bounds.stop)):
+            row = lines[j]
+            text = row.text[:MAX_EXCERPT_LINE].strip()
+            if (row.job, row.step) != (anchor.job, anchor.step) or row.n - anchor.n != j - i:
+                break
+            if text.startswith("--> "):
+                found[row.n] = {"text": text, "line": row.n}
+            if text:
+                break
+        for j in range(i, max(bounds.start - 1, i - 5), -1):
+            row = lines[j]
+            text = row.text[:MAX_EXCERPT_LINE].strip()
+            if row.step != anchor.step or row.job != anchor.job or anchor.n - row.n != i - j:
+                break
+            if _BLOCK_EDGE.match(text) or TEST_PASS.match(text):
+                break
+            if j == i or re.search(r"""File\s+["']""", text):
+                found[row.n] = {"text": text, "line": row.n}
+            elif j == i - 1 and re.match(r"^\s*\d+:\d+\s+error\b", anchor.text) and re.fullmatch(r"\S+\.\w+", text):
+                found[row.n] = {"path": text, "text": text, "line": row.n}
+    return list(found.values())
+
+
+def _diagnose_log(
+    request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict, nearby: list[dict] | None
+) -> dict:
     text, removed = redact.redact(normalize(request.text))
     note, more = redact.redact(request.note)
     workflow = None
@@ -488,6 +539,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
         # With no runner marker, only consider the final run block for generic errors.
         start = next((i for i in reversed(region) if lines[i].text.startswith("##[group]Run ")), region.start)
         region = range(start, region.stop)
+    bounds = region
     region = _scope_summary(candidates, region)
     error_parser.mask_retries(candidates, region)
     parsed = error_parser.find(candidates, region)
@@ -577,6 +629,8 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
                 centers.extend(error.related)
                 result["checks"]["evidence"] = True
                 result["first_error"] = shown_line(index)
+    if nearby is not None:
+        nearby.extend(_nearby(candidates, bounds, centers or ([bounds.start] if len(bounds) == 1 else [])))
     if not centers:  # nothing that looks like an error: do not spend an LLM call on guessing
         result["fix"] = "Paste the whole log of the failed step, including the lines before the final error."
         result["excerpt"] = [shown_line(i) for i in _excerpt(lines, [], region)][-40:]
@@ -724,6 +778,8 @@ def to_markdown(result: dict) -> str:
         out += [f"**How to verify:** {_no_mentions(result['verify'])}", ""]
     if result["sources"]:
         out += ["**Documentation:** " + ", ".join(f"[{s['title']}]({s['url']})" for s in result["sources"]), ""]
+    if result.get("comparison"):
+        out += [result["comparison"]["markdown"], ""]
     made_by = {"rules": "built-in rules", "llm": "an AI model", "rules+llm": "built-in rules and an AI model"}[
         result["method"]
     ]
@@ -734,7 +790,9 @@ def to_markdown(result: dict) -> str:
 def events(result: dict) -> Iterator[dict]:
     """The same SSE events as every other answer; the done event carries the result card."""
     text = to_markdown(result)
-    yield {"event": "delta", "text": text}
+    # The delta becomes chat history. Keep comparison metadata in the card only.
+    history = to_markdown({k: v for k, v in result.items() if k != "comparison"}) if "comparison" in result else text
+    yield {"event": "delta", "text": history}
     yield {
         "event": "done",
         "sources": result["sources"],
@@ -765,8 +823,8 @@ def split_workflow(message: str) -> tuple[str, str | None]:
     return re.sub(r"^[ \t]*```[^\n`]*$", "", message, flags=re.MULTILINE), workflow
 
 
-def from_url(ref: ghlogs.RunRef, note: str = "") -> Request:
-    fetched = ghlogs.fetch(ref)
+def from_url(ref: ghlogs.RunRef, note: str = "", *, compare: bool = True) -> Request:
+    fetched = ghlogs.fetch(ref) if compare else ghlogs.fetch(ref, compare=False)
     source = {
         "kind": "url",
         "url": fetched.run_url,
@@ -775,7 +833,14 @@ def from_url(ref: ghlogs.RunRef, note: str = "") -> Request:
         "workflow": fetched.workflow_path,
     }
     return Request(
-        fetched.text, fetched.workflow, note, source, fetched.step, fetched.step_started, fetched.step_completed
+        fetched.text,
+        fetched.workflow,
+        note,
+        source,
+        fetched.step,
+        fetched.step_started,
+        fetched.step_completed,
+        fetched.comparison,
     )
 
 

@@ -236,6 +236,7 @@ class DiagnoseRequest(BaseModel):
     session_id: str = Field(pattern=ID_PATTERN)
     text: str | None = Field(default=None, max_length=config.MAX_LOG_CHARS)
     file_id: str | None = Field(default=None, pattern=ID_PATTERN)
+    compare: bool = True
     url: str | None = Field(default=None, max_length=500)
     workflow: str | None = Field(default=None, max_length=diagnose.MAX_WORKFLOW_CHARS)
     note: str = Field(default="", max_length=2000)
@@ -379,7 +380,7 @@ def post_diagnose(req: DiagnoseRequest, request: Request):
         loaded = diagnose.Request(found[0]["text"], req.workflow, req.note, source)
     elif req.url:
         try:
-            loaded = diagnose.from_url(ghlogs.parse_url(req.url), req.note)
+            loaded = diagnose.from_url(ghlogs.parse_url(req.url), req.note, compare=req.compare)
         except ghlogs.LogFetchError as e:
             log_request("/diagnose", e.status, started, {"error": "LogFetchError"})
             raise HTTPException(e.status, str(e)) from e

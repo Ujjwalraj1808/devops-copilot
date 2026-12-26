@@ -7,8 +7,11 @@ branding:
 
 inputs:
   github-token:
-    description: Token that can read the logs of this run (permission `actions`, read).
+    description: "Use actions: read for logs and contents: read for workflow and commit comparison."
     default: ${{ github.token }}
+  compare:
+    description: Compare run URLs with a previous success.
+    default: "true"
   log-file:
     description: Diagnose this file instead of the logs of the current run.
     default: ""
@@ -43,6 +46,7 @@ runs:
         ALLOW_PRIVATE_REPOS: "true" # the token only reads the repository that runs this action
         LOG_FILE: ${{ inputs.log-file }}
         WORKFLOW_FILE: ${{ inputs.workflow-file }}
+        COMPARE: ${{ inputs.compare }}
         COMMENT: ${{ inputs.comment }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: bash "$GITHUB_ACTION_PATH/scripts/action.sh"

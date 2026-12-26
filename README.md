@@ -104,6 +104,37 @@ uv run devops-copilot analyze .                                                 
 | 1 | not enough evidence | errors or security findings (waste alone does not count) |
 | 2 | input could not be read | a file could not be read or a linter is missing |
 
+## What changed since the last success?
+
+For pull requests, run URLs and the Action compare against the newer of two successful runs of the same
+workflow: the same event on the same head branch (including fork identity), or a default-branch push.
+Other events prefer the same branch and event, falling back to a default-branch push.
+The report names the baseline, event and age relative to the failed run. A re-run checks up to two preceding
+attempts first. History searches inspect up to 100 successes per branch. A diverged history shows GitHub's
+merge-base comparison, which may omit changes removed by a force push. GitHub lists up to 300 changed files. JSON retains all returned paths. Summaries show ten per category.
+Only a matching successful job with a runner image header can provide an image comparison.
+
+**Example** (illustrative output for a missing module):
+
+```text
+What changed
+- Possible: yarn.lock changed and a module is missing.
+
+Compared with run 481 on feature/cart (pull_request, same branch, 2 hours earlier).
+Compare 2 commits
+- workflow: .github/workflows/ci.yml
+- dependencies: yarn.lock
+- build runs-on: ubuntu-22.04 -> ubuntu-24.04
+- build actions/checkout: v4 -> v6
+- Runner image: 20260101.1.0 -> 20260108.1.0
+```
+
+Possible links never change the diagnosis or confidence. Comparison metadata stays out of model prompts.
+Use `--no-compare`, uncheck comparison in Diagnose, set `compare: false` in the Action or POST /diagnose,
+or pass `compare=False` to MCP. Log files and pasted logs have no comparison. The JSON result uses
+`comparison`. The same GitHub deadline and size limits apply, with at most 10 extra requests including
+the previous log download. Missing permissions or history leave the log diagnosis available.
+
 ## GitHub Action
 
 Add a job that runs when another one failed. It writes the diagnosis to the job summary.
@@ -116,7 +147,7 @@ Add a job that runs when another one failed. It writes the diagnosis to the job 
     timeout-minutes: 10
     permissions:
       actions: read           # read the log of the failed job
-      contents: read          # read the workflow file
+      contents: read          # read workflow files and compare commits
       # pull-requests: write  # only with comment: true
     steps:
       - uses: Ujjwalraj1808/devops-copilot@COMMIT_SHA   # pin a commit of this repository

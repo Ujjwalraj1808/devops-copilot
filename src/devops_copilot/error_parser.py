@@ -293,6 +293,7 @@ def find(lines: list["Line"], region: range) -> tuple[int, Diagnostic] | None:
             lines[index] = replace(lines[index], text="")
         pending.clear()
 
+    jest_header = -10
     for i in region:
         text = body(i)
         if text.startswith("##[group]Run "):
@@ -303,7 +304,15 @@ def find(lines: list["Line"], region: range) -> tuple[int, Diagnostic] | None:
             continue
         if header:
             continue
-        if RECOVERY.search(text):
+        if re.fullmatch(r"(?:●\s*)?Test suite failed to run", text):
+            jest_header = i
+            discard()
+            continue
+        if i - jest_header <= 3 and re.fullmatch(r"""Cannot find module ['"][^'"]+['"] from ['"][^'"]+['"]""", text):
+            text = "Error: " + text
+            jest_header = -10
+        if RECOVERY.search(text) or text.startswith(("✓ ", "✔ ")):
+            jest_header = -10
             build = Build()
             discard()
             summary = ""

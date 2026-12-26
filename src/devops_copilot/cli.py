@@ -72,7 +72,7 @@ def _print_json(value: Any) -> None:
 
 def run_diagnose(args: argparse.Namespace) -> int:
     if args.log.lower().startswith(("https://", "http://")):
-        request = diagnose.from_url(ghlogs.parse_url(args.log))
+        request = diagnose.from_url(ghlogs.parse_url(args.log), compare=not args.no_compare)
     else:
         name = "stdin" if args.log == "-" else Path(args.log).name
         request = diagnose.Request(
@@ -187,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     d = commands.add_parser("diagnose", parents=[common], help="find the cause of a failed run")
     d.add_argument("log", help="log file, GitHub Actions run URL (needs GITHUB_TOKEN), or - for stdin")
     d.add_argument("--workflow", metavar="FILE", help="the workflow file, so that a fix can be proposed and checked")
+    d.add_argument("--no-compare", action="store_true", help="skip comparison with a previous success")
     d.add_argument("--no-source", action="store_true", help="omit the redacted local source preview")
     d.set_defaults(run=run_diagnose)
     a = commands.add_parser("analyze", parents=[common], help="check workflow files")

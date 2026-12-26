@@ -30,18 +30,20 @@ docs = cache(cli.open_docs)
 
 
 @server.tool(annotations=READ_ONLY_NETWORK)
-def diagnose_log(log: str = "", run_url: str = "", workflow: str = "") -> dict[str, Any]:
+def diagnose_log(log: str = "", run_url: str = "", workflow: str = "", compare: bool = True) -> dict[str, Any]:
     """Find the failing step, the first real error and the likely cause of a failed CI log, with exact line numbers.
 
     Give either `log` (the text) or `run_url` (https://github.com/OWNER/REPO/actions/runs/ID, needs GITHUB_TOKEN).
-    Secrets are redacted. `status` is "not_enough_evidence" when no known failure matches; `excerpt` then holds the
+    Set compare=False to omit previous-run context. Secrets are redacted. `status` is "not_enough_evidence" when no known failure matches; `excerpt` then holds the
     lines around the first error."""
     if bool(log.strip()) == bool(run_url.strip()):
         raise ToolError("Give exactly one of log and run_url.")
     if len(log) > config.MAX_LOG_CHARS or len(workflow) > cli.MAX_WORKFLOW_BYTES:
         raise ToolError("The input is too large. Send the part around the error.")
     try:
-        request = diagnose.from_url(ghlogs.parse_url(run_url)) if run_url.strip() else diagnose.Request(log)
+        request = (
+            diagnose.from_url(ghlogs.parse_url(run_url), compare=compare) if run_url.strip() else diagnose.Request(log)
+        )
     except ghlogs.LogFetchError as e:
         raise ToolError(str(e)) from e
     request.workflow = workflow or request.workflow
