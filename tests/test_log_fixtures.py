@@ -40,5 +40,11 @@ def test_review_regression(name, step, rule):
     result, _ = run(path.read_text(encoding="utf-8"), use_llm=False)
     assert result["failing_step"] == f"Run {step}"
     assert result["known_failure"] == rule
-    if rule is None:
+    if name == "10-node":
+        assert result["status"] == "diagnosed" and "70000" in result["root_cause"]
+        assert result["evidence"][0]["line"] == 19
+    elif name == "08-rust":
+        assert result["status"] == "diagnosed" and "-lpq" in result["root_cause"]
+        assert result["evidence"][0]["line"] == 13 and result["error"]["symbol"] == "pq"
+    elif rule is None:
         assert result["status"] == "not_enough_evidence"

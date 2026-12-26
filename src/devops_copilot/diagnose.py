@@ -15,10 +15,22 @@ import json
 import logging
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-from devops_copilot import analyze, chat, gemini, ghlogs, known_failures, logtext, prompts, providers, redact, retrieval
+from devops_copilot import (
+    analyze,
+    chat,
+    error_parser,
+    gemini,
+    ghlogs,
+    known_failures,
+    logtext,
+    prompts,
+    providers,
+    redact,
+    retrieval,
+)
 from devops_copilot.workflow_verification import verify_workflow_change
 
 log = logging.getLogger("devops_copilot")
@@ -133,6 +145,13 @@ def _step_range(lines: list[Line], request: Request) -> range | None:
         if lines[start].text.startswith("##[group]Run "):
             break
         start -= 1
+    # Annotation batches can put the compiler detail after the first error marker.
+    while (
+        marker + 1 < len(lines)
+        and lines[marker + 1].text.startswith("##[error]")
+        and (lines[marker + 1].job, lines[marker + 1].step) == (lines[marker].job, lines[marker].step)
+    ):
+        marker += 1
     return range(start, marker + 1)
 
 
@@ -157,10 +176,10 @@ def _without_recovered_dns(lines: list[Line], region: range, exit_code: int | No
     retrying = False
     for i in region:
         text = lines[i].text.strip()
-        boundary = text.startswith(("##[group]", "##[error]")) or (
+        boundary = text.startswith("##[group]") or (
             i > region.start and (lines[i].step, lines[i].job) != (lines[i - 1].step, lines[i - 1].job)
         )
-        if boundary or re.match(r"npm (?:ERR!|error)(?:\s|$)", text, re.IGNORECASE):
+        if boundary or text.startswith("##[error]") or re.match(r"npm (?:ERR!|error)(?:\s|$)", text, re.IGNORECASE):
             npm_warnings.clear()
         if re.match(r"npm warn network\b.*\bENOTFOUND\b", text, re.IGNORECASE):
             npm_warnings.append(i)
@@ -185,7 +204,7 @@ def _without_recovered_dns(lines: list[Line], region: range, exit_code: int | No
             http_ok = re.match(r"HTTP(?:/[\d.]+)?\s+2\d\d\b", text)
             if re.search(
                 r"\bretry(?:ing)?(?:\s+#?\d+)?\s+(?:succeeded|successful|success|succeeds|ok)\b", text, re.IGNORECASE
-            ) or (retrying and (http_ok or next_command)):
+            ) or (retrying and (http_ok or next_command or (exit_code != 6 and error_parser.independent_error(text)))):
                 for index in pending:
                     candidates[index] = replace(lines[index], text="")
                 pending.clear()
@@ -209,6 +228,9 @@ def _first_error(lines: list[Line], region: range) -> int | None:
             in_header = False
         elif (
             in_header
+            or re.match(
+                r"^\s*(?:DeprecationWarning|Deprecated:|Compiling |plugins:|\[WARNING\]|warning:)", text, re.IGNORECASE
+            )
             or HEADING_RE.match(text)
             or not logtext.is_error(text)
             or WARNING_RE.search(text)
@@ -412,8 +434,16 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     region = step or range(len(lines))
     exit_code = _exit_code(lines, region)
     candidates = _without_recovered_dns(lines, region, exit_code)
+    if step is None and any(line.step for line in lines):
+        # With no runner marker, only consider the final run block for generic errors.
+        start = next((i for i in reversed(region) if lines[i].text.startswith("##[group]Run ")), region.start)
+        region = range(start, region.stop)
+    error_parser.mask_retries(candidates, region)
+    parsed = error_parser.find(candidates, region)
     first = _first_error(candidates, region)
-    match = known_failures.find([line.text for line in candidates], step, job=_job_range(lines, step))
+    match = known_failures.find(
+        [line.text for line in candidates], region if region.start else step, job=_job_range(lines, step)
+    )
     centers = [
         i
         for i in dict.fromkeys([match.line if match else None, first, *(match.related if match else ())])
@@ -475,6 +505,27 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
             "Look at the lines around the first error below. Paste more of the log or the workflow file for a better answer."
         )
         result["checks"]["evidence"] = True
+    if parsed:
+        index, error = parsed
+        centers.append(index)
+        result["error"] = asdict(error)
+        result["error"].pop("related")
+        if not match or match.failure.id in {"typescript-errors", "tests-failed", "docker-build-step-failed"}:
+            if error.classification == "cause":
+                result.update(
+                    status="diagnosed",
+                    title=error.type,
+                    root_cause=f"{error.type}: {error.message}",
+                    confidence="medium",
+                    fix="Check the reported diagnostic and its source location.",
+                    verify="Rerun the failing step.",
+                )
+            if not match or error.classification == "cause":
+                result["evidence"] = [shown_line(index)]
+                result["evidence"].extend(shown_line(j) for j in error.related)
+                centers.extend(error.related)
+                result["checks"]["evidence"] = True
+                result["first_error"] = shown_line(index)
     if not centers:  # nothing that looks like an error: do not spend an LLM call on guessing
         result["fix"] = "Paste the whole log of the failed step, including the lines before the final error."
         result["excerpt"] = [shown_line(i) for i in _excerpt(lines, [], region)][-40:]
@@ -518,11 +569,17 @@ def _ask_llm(
         stats["llm_rejected"] = True
         result["notice"] = BAD_LLM_NOTICE
         return
+
     # Workflow YAML and Markdown code can contain numeric arrays. Only validate prose references.
+    def prose(field: str) -> str:
+        text = chat.strip_code(str(reply.get(field) or ""))
+        # A plain Node matrix can occur outside Markdown. Keep subsequent source numbers.
+        return re.sub(r"\bnode:[ \t]*\[\s*\d+(?:\s*,\s*\d+)+\s*\]", "", text, flags=re.IGNORECASE)
+
     references = [
         n.strip()
         for field in ("title", "root_cause", "fix", "verify", "missing")
-        for group in re.findall(r"(?<!\w)\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", chat.strip_code(str(reply.get(field) or "")))
+        for group in re.findall(r"(?<!\w)\[\s*(\d+(?:\s*,\s*\d+)*)\s*\]", prose(field))
         for n in group.split(",")
     ]
     allowed = {str(source["n"]) for source in result["sources"]}

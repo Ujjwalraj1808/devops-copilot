@@ -4,14 +4,15 @@
     python eval/run_failures.py --llm              also with the provider chain; needs a key and costs one call per log
     python eval/run_failures.py --llm --set holdout --pause 5
 
-`dev` logs are the fixtures the rules were written with. `holdout` logs were written afterwards, and the rules were not
-changed after seeing their results. All logs are synthetic, modelled on the real messages of each tool.
+Both sets are synthetic. The original `holdout` has been seen and is retained for regression only.
+Public dev logs have draft labels. Use --set real-dev to isolate them for optional model runs.
 
 Scorer v1 uses substrings. Scorer v2 requires a whole word or phrase from each group.
 Some groups matched means partial. No groups matched means incorrect. Neither is semantic validation.
 """
 
 import argparse
+import gzip
 import json
 import re
 import sys
@@ -27,6 +28,8 @@ from devops_copilot import cli, config, diagnose, retrieval
 
 CASES = ROOT / "eval" / "failures" / "cases.jsonl"
 RESULTS = ROOT / "eval" / "failures" / "results-v2.md"
+REAL_CASES = CASES.parent / "real/dev/cases.jsonl"
+REAL_RESULTS = REAL_CASES.parent / "results-v2.md"
 # --check fails below these: the rules-only result when this evaluation was written.
 FLOOR = {
     "dev": {"step": 32, "evidence": 34, "correct": 34},
@@ -89,10 +92,28 @@ def score(case: dict, result: dict, *, version: int = 2, recognition: bool = Fal
     }
 
 
+def public_text(case: dict) -> str:
+    """Never let a label file select arbitrary local files for the model."""
+    root = REAL_CASES.parent
+    path = root / f"{case['id']}.log.gz"
+    if (
+        not re.fullmatch(r"[\w.-]+", case["id"])
+        or path.is_symlink()
+        or path.resolve().parent != root.resolve()
+        or path.relative_to(ROOT).as_posix() != case["log"]
+    ):
+        raise ValueError("Invalid real dev log path")
+    with gzip.open(path, "rb") as source:
+        data = source.read(10 * 1024 * 1024 + 1)
+    if len(data) > 10 * 1024 * 1024:
+        raise ValueError("Oversized real dev log")
+    return data.decode("utf-8")
+
+
 def run(cases: list[dict], use_llm: bool, pause: float = 0) -> list[dict]:
     rows, docs = [], cast(retrieval.Retriever, cli.NoDocs())
     for case in cases:
-        text = (ROOT / case["log"]).read_text(encoding="utf-8")
+        text = public_text(case) if case["set"] == "real dev" else (ROOT / case["log"]).read_text(encoding="utf-8")
         stats: dict[str, Any] = {}
         started = time.perf_counter()
         result = diagnose.diagnose(diagnose.Request(text), docs, use_llm, stats)
@@ -122,7 +143,9 @@ def rate(rows: list[dict], metric: str) -> tuple[int, int]:
 
 
 def table(runs: dict[str, list[dict]]) -> str:
-    columns = [(name, s) for name in runs for s in ("dev", "holdout") if any(r["set"] == s for r in runs[name])]
+    columns = [
+        (name, s) for name in runs for s in ("dev", "holdout", "real dev") if any(r["set"] == s for r in runs[name])
+    ]
     lines = [
         "| Metric | " + " | ".join(f"{name}, {s}" for name, s in columns) + " |",
         "|---" * (len(columns) + 1) + "|",
@@ -148,7 +171,7 @@ def report(runs: dict[str, list[dict]]) -> str:
             "",
         ]
     lines += [
-        "How it is measured and what `dev` and `holdout` mean: see `eval/run_failures.py`. All logs are synthetic.",
+        "Public real dev labels are AI drafts pending human review. The synthetic `holdout` set is for regression only. See `eval/run_failures.py`.",
         "",
     ]
     for name, rows in runs.items():
@@ -177,12 +200,20 @@ def below_floor(rows: list[dict], thresholds: dict | None = None) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Evaluate the CI failure doctor.")
     parser.add_argument("--llm", action="store_true", help="also run with the LLM")
-    parser.add_argument("--set", choices=("dev", "holdout"), help="only this set")
+    parser.add_argument("--set", choices=("dev", "holdout", "real-dev"), help="only this set")
     parser.add_argument("--pause", type=float, default=0, help="seconds between LLM calls (free tiers limit the rate)")
     parser.add_argument("--check", action="store_true", help="exit 1 when the rules got worse; writes nothing")
     args = parser.parse_args()
-    cases = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()]
-    cases = [c for c in cases if args.set in (None, c["set"])]
+    cases = []
+    if args.set != "real-dev":
+        cases = [json.loads(line) for line in CASES.read_text(encoding="utf-8").splitlines()]
+        cases = [c for c in cases if args.set in (None, c["set"])]
+    if args.set == "real-dev" or (args.set is None and not args.llm):
+        for line in REAL_CASES.read_text(encoding="utf-8").splitlines():
+            case = json.loads(line)
+            if (case["kind"] == "symptom") != (case["cause"] is None):
+                raise ValueError("Inconsistent real dev label")
+            cases.append({**case, "set": "real dev"})
     runs = {"Rules only": run(cases, False)}
     if args.llm:
         runs["Rules + LLM"] = run(cases, True, args.pause)
@@ -192,16 +223,21 @@ def main() -> int:
         comparisons[f"{name}, scorer v2"] = rows
     print(table(comparisons))
     if args.check:
-        changes = below_floor(comparisons["Rules only, scorer v1"])
+        floors = {k: v for k, v in FLOOR.items() if args.set in (None, k)}
+        changes = below_floor(comparisons["Rules only, scorer v1"], floors)
         for change in changes:
             print(f"Current v1 vs historical v1: {change}")
         print("Checking historical v1 recognition (including symptoms) and current v2 causes")
-        problems = below_floor([{**row, **row["legacy"]} for row in runs["Rules only"]])
+        problems = below_floor([{**row, **row["legacy"]} for row in runs["Rules only"]], floors)
         problems.extend("v2 " + msg for msg in below_floor(runs["Rules only"], V2_FLOOR))
+        public = [row for row in runs["Rules only"] if row["set"] == "real dev"]
+        if any(row["incorrect"] or row["quiet"] is False for row in public):
+            problems.append("real dev incorrect cause or diagnosis on a symptom")
         print("\n".join(["worse than before:", *problems]) if problems else "no regression")
         return 1 if problems else 0
-    RESULTS.write_text(report(comparisons), encoding="utf-8")
-    print(f"saved {RESULTS}")
+    destination = REAL_RESULTS if args.set == "real-dev" else RESULTS
+    destination.write_text(report(comparisons), encoding="utf-8")
+    print(f"saved {destination}")
     return 0
 
 

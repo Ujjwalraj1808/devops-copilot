@@ -43,12 +43,13 @@ def test_diagnose_stdin_as_json_and_utf16(capsys, monkeypatch):
 
 
 @pytest.mark.parametrize("source", ["file", "stdin"])
-def test_recovered_failure_abstains(capsys, monkeypatch, source):
+def test_recovered_failure_reports_port(capsys, monkeypatch, source):
     path = ROOT / "tests/fixtures/regressions/10-node.log"
     stdin(monkeypatch, path.read_bytes())
-    assert cli.main(["diagnose", str(path) if source == "file" else "-", "--no-llm", "--json"]) == 1
+    assert cli.main(["diagnose", str(path) if source == "file" else "-", "--no-llm", "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["status"] == "not_enough_evidence" and result["first_error"]["line"] == 19
+    assert result["status"] == "diagnosed" and result["first_error"]["line"] == 19
+    assert "70000" in result["root_cause"] and result["error"]["symbol"] == "port"
 
 
 def test_diagnose_exit_codes(capsys, monkeypatch, tmp_path):

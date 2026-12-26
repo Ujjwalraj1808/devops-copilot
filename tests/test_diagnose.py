@@ -371,7 +371,14 @@ def test_matrix_in_patch_is_not_a_citation(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "fix", ["Use `node: [18, 20]`", "Read `items[0]`", "Read items[0]", "```yaml\nnode: [22]\n```"]
+    "fix",
+    [
+        "Try node: [18, 20] in the matrix",
+        "Use `node: [18, 20]`",
+        "Read `items[0]`",
+        "Read items[0]",
+        "```yaml\nnode: [22]\n```",
+    ],
 )
 def test_code_is_not_a_citation(monkeypatch, fix):
     FakeLLM(monkeypatch, answer(fix=fix))
@@ -382,6 +389,8 @@ def test_code_is_not_a_citation(monkeypatch, fix):
 @pytest.mark.parametrize(
     ("field", "claim"),
     [
+        ("fix", "Use node: [18, 20] per [99]"),
+        ("fix", "Sources: [99, 2]"),
         ("fix", "See [99]"),
         ("fix", "See [99, 2]"),
         ("verify", "See [99]"),

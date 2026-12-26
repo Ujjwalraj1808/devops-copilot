@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from devops_copilot import analyze, config, diagnose, files, ghlogs, providers, retrieval
+from devops_copilot import analyze, config, diagnose, files, ghlogs, providers, retrieval, source_context
 
 OK, FOUND, FAILED = 0, 1, 2
 MAX_WORKFLOW_BYTES = 256 * 1024
@@ -81,10 +81,17 @@ def run_diagnose(args: argparse.Namespace) -> int:
     if args.workflow:
         request.workflow = read(args.workflow, MAX_WORKFLOW_BYTES)
     result = diagnose.diagnose(request, open_docs(), not args.no_llm, {})
+    context = None if args.no_source else source_context.preview(result)
+    if context:
+        result["source_context"] = context
     if args.json:
         _print_json(result)
     else:
         print(diagnose.to_markdown(result))
+        if context:
+            print(f"Local source {context['file']}:{context['line']}")
+            for row in context["lines"]:
+                print(f"    {row['line']:>5} | {row['text']}")
         if result["notice"]:
             print(f"note: {result['notice']}", file=sys.stderr)
     return OK if result["status"] == "diagnosed" else FOUND
@@ -180,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     d = commands.add_parser("diagnose", parents=[common], help="find the cause of a failed run")
     d.add_argument("log", help="log file, GitHub Actions run URL (needs GITHUB_TOKEN), or - for stdin")
     d.add_argument("--workflow", metavar="FILE", help="the workflow file, so that a fix can be proposed and checked")
+    d.add_argument("--no-source", action="store_true", help="omit the redacted local source preview")
     d.set_defaults(run=run_diagnose)
     a = commands.add_parser("analyze", parents=[common], help="check workflow files")
     a.add_argument("path", help="repository folder, workflow file, or - for stdin")
