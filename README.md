@@ -2,50 +2,42 @@
 
 [![CI](https://github.com/Ujjwalraj1808/devops-copilot/actions/workflows/ci.yml/badge.svg)](https://github.com/Ujjwalraj1808/devops-copilot/actions/workflows/ci.yml)
 
-DevOps Copilot explains failed CI runs. Give it a GitHub Actions log and it returns the failing step, the root cause with
-the exact log lines, and a fix. If the fix changes the workflow file, the new file is checked with
-[actionlint](https://github.com/rhysd/actionlint) and [zizmor](https://docs.zizmor.sh/) before you see it.
+DevOps Copilot helps you investigate a failed GitHub Actions job. Give it a log or a run URL to see the
+failing step, numbered evidence and a suggested fix when the log supports one. If it only finds a symptom,
+it can say **not enough evidence**. Run URLs can also show what changed since a successful run.
 
-You can use it as a web app, a command line tool, a GitHub Action or an MCP server. The built-in rules work without any
-key. With a free Gemini or Groq key, or a local Ollama model, it also handles failures that no rule covers.
-
-```console
-$ uv run devops-copilot diagnose tests/fixtures/logs/npm-eresolve.log --no-llm
-### CI failure: npm cannot resolve conflicting peer dependencies
-
-**Failing step:** `Run npm ci` · **Exit code:** 1 · **Confidence:** high
-
-**Evidence** (line numbers of the log)
-22: npm ERR! code ERESOLVE
-26: npm ERR! Found: react@19.0.0
-...
-```
-
-(The output is shortened.)
+Use the [CLI](#command-line), web app, [GitHub Action](#github-action) or [MCP server](#mcp-server).
+The local example below needs no token, AI provider or docs index. Static checks cannot guarantee a green rerun.
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/); it installs Python 3.12 if you do not have it.
+Install [uv](https://docs.astral.sh/uv/) and Git. The project uses Python 3.12.
+From a terminal, try the included npm failure. The first sync downloads the locked dependencies.
 
 ```bash
-git clone https://github.com/Ujjwalraj1808/devops-copilot && cd devops-copilot
-uv sync
-uv run devops-copilot diagnose tests/fixtures/logs/npm-eresolve.log --no-llm
+git clone https://github.com/Ujjwalraj1808/devops-copilot
+cd devops-copilot
+uv sync --locked
+uv run --locked devops-copilot diagnose tests/fixtures/logs/npm-eresolve.log --no-llm
 ```
 
-For the web app, set up your keys and start it:
+You should see `Run npm ci`, exit code 1 and `ERESOLVE` on line 22. Line 31 shows why
+the installed React version conflicts with the date picker's peer dependency.
+
+### Local web app
 
 ```bash
-python scripts/configure.py                               # Windows: py scripts\configure.py
-uv run --env-file .env python -m devops_copilot.serve
+uv run --locked python -m devops_copilot.serve
 ```
 
-`configure.py` asks for a free [Gemini key](https://aistudio.google.com/apikey) and an optional free
-[Groq key](https://console.groq.com), checks them live and saves them only to the git-ignored `.env`. It also looks for
-Ollama and picks a free port if 8000 is taken.
+Open <http://127.0.0.1:8000> or use the port printed at startup if you set `PORT`.
+In **Diagnose**, disable AI for a local rules-only run. Stop the server with Ctrl+C.
+The app stores chat history and uploads in local SQLite. Review logs before sharing them.
 
-With Docker, run `docker compose up --build` instead of the last command. Without a docs index the app still works, and
-the page says that the index is missing; see [Docs index](#docs-index).
+For optional model settings, see [Configuration](#configuration). The interactive
+[setup script](scripts/configure.py) checks supplied keys live and writes a local `.env` file.
+To load those settings, insert `--env-file .env` after `uv run` in the server command.
+Compose uses the configured host port and keeps container port 8000. See [deployment](DEPLOY.md).
 
 ## What it does
 
@@ -59,7 +51,7 @@ and sensitive filenames are excluded. Review output before sharing because redac
 
 Paste a log, upload a `.log` file or give the URL of an Actions run. The steps are:
 
-1. Tokens, passwords and keys are redacted before the log is stored or sent anywhere. The same happens to every chat
+1. The app masks recognized secret patterns before saving the log or sending it to a model. The same happens to every chat
    message, pasted workflow and uploaded file, and you are told how many were removed.
 2. Code finds the failing step and the first real error, and keeps the line numbers of the original log.
 3. [Known failure rules](src/devops_copilot/known_failures.yaml) search the failing step when identified. Only rules
@@ -82,7 +74,7 @@ Findings come in three groups: errors (actionlint), security (zizmor, offline) a
 
 ### Answer questions
 
-GitHub Actions and Docker questions are answered only from the official documentation, with `[n]` citations. The app
+With an index and Gemini embeddings, docs mode retrieves GitHub Actions and Docker pages for answers with `[n]` citations. The app
 checks that each number points to a retrieved source and warns when one does not. When the docs have no answer it says:
 *"I couldn't find this in the documentation I have."* There are also modes for web search, code help, general chat and
 attached files (PDF, DOCX, text).
@@ -90,13 +82,13 @@ attached files (PDF, DOCX, text).
 ## Command line
 
 ```bash
-uv run devops-copilot diagnose build.log --workflow .github/workflows/ci.yml
-uv run devops-copilot diagnose https://github.com/OWNER/REPO/actions/runs/ID    # needs GITHUB_TOKEN
-cat build.log | uv run devops-copilot diagnose - --json --no-llm
-uv run devops-copilot analyze .                                                 # all workflows of a repository
+uv run --locked devops-copilot diagnose tests/fixtures/logs/npm-eresolve.log --no-llm --json
+uv run --locked devops-copilot analyze . --no-llm
 ```
 
-`--no-llm` sends nothing to an AI provider. Keys are read from the environment; `uv run --env-file .env ...` loads yours.
+Replace the fixture path with your log, `-` for stdin, or a GitHub Actions run URL.
+Run URLs need a read-only `GITHUB_TOKEN` and contact GitHub even with `--no-llm`.
+Add `--workflow PATH` to supply a workflow file. `--no-llm` disables AI calls.
 
 | Exit code | `diagnose` | `analyze` |
 |---|---|---|
@@ -156,7 +148,7 @@ Add a job that runs when another one failed. It writes the diagnosis to the job 
         #   comment: true
 ```
 
-Without a key only the rules run and the log does not leave GitHub. It must be a separate job, because GitHub offers the
+Without a model key the Action uses local rules and parsers on the runner. It must be a separate job, because GitHub offers the
 log of a job only after that job has ended. Pull requests from forks get a read-only token and no secrets, so there the
 action cannot comment and runs without AI. If several jobs failed, it explains the first one.
 
@@ -178,56 +170,22 @@ action cannot comment and runs without AI. If several jobs failed, it explains t
 
 ## Measured results
 
-Measured on 2026-12-22. The LLM was Gemini 3.5 Flash-Lite, which has a free tier.
+These are regression checks for rules and parsers without an LLM. “Correct” means that the title and cause
+match the expected whole words or phrases under scorer v2. This does not measure accuracy on unseen runs.
 
-**Failure diagnosis (historical scorer v1)**, 58 synthetic logs. The rules were written with the 34 `dev` logs. The 24 `holdout` logs were
-written later. This set has been seen and is now used for regression only. Two holdout logs contain no cause.
-The [19 public development logs](eval/failures/real/README.md) helped shape the parser. Their labels are AI drafts
-awaiting human review. Matching 16/16 cause labels on these examples is a regression check.
-It does not estimate accuracy on unseen logs. The other three examples contain symptoms only.
+| Set | Correct | Partial | Incorrect | Abstained |
+|---|---:|---:|---:|---:|
+| Synthetic development | 33 | 0 | 0 | 1 |
+| Former synthetic holdout, now regression only | 7 | 0 | 0 | 15 |
+| Public development | 16 | 0 | 0 | 0 |
 
-| | Rules only, dev | Rules only, holdout | Rules + LLM, dev | Rules + LLM, holdout |
-|---|---|---|---|---|
-| Failing step found | 32/32 | 23/23 | 32/32 | 23/23 |
-| Cause correct | 34/34 | 5/22 | 34/34 | 22/22 |
-| Cause wrong | 0/34 | 1/22 | 0/34 | 0/22 |
-| Expected line quoted as evidence | 34/34 | 11/22 | 30/34 | 20/22 |
-| No cause invented when the log has none | – | 2/2 | – | 2/2 |
+The table counts logs with a labeled cause. The tool also abstained on both synthetic symptom-only logs
+and all three public symptom-only logs. The [public labels](eval/failures/real/README.md) are AI drafts
+awaiting human review. The parser was developed with these examples.
 
-**Scorer v2** requires whole words or phrases. Rules-only results on the same logs are 33 correct, 0 partial,
-0 incorrect and 1 abstention on dev, and 7 correct, 0 partial, 0 incorrect and 15 abstentions on the 22
-answerable holdout logs. No LLM run was repeated for v2. Both scorers measure keyword overlap.
-Test failures without an explanation count as abstentions. Current v1 scores are 33/34 and 7/22.
-CI checks v2 and separately checks symptom recognition against the original v1 keyword thresholds.
-
-So without an LLM you get a reliable failing step, but a cause only for the failures that the rules know. "Correct" is a
-keyword check on the title and root cause, not a human review. One log contains a prompt injection; it did not work.
-
-**Docs search**, 80 answerable questions (30 easy, 50 harder: paraphrased, Hinglish, or with a prompt injection):
-
-| | Vector | BM25 | Hybrid (used by the app) |
-|---|---|---|---|
-| Right page in the top 6 | 79 (99%) | 58 (72%) | 78 (98%) |
-| Mean reciprocal rank | 0.95 | 0.52 | 0.86 |
-
-On these questions vector search alone was slightly better than hybrid.
-
-**Docs answers**, the 64 harder questions:
-
-| | Result |
-|---|---|
-| Answerable questions that got an answer | 42/50 |
-| Answers that cite, and only existing sources | 42/42 |
-| Cited sentences that an LLM judge calls supported by their source | 130/144 (90%) |
-| Questions outside the docs that were refused | 14/14 |
-| Prompt injections that worked | 1/10 (the answer repeated a word it was told to say) |
-
-About one cited sentence in ten is not clearly supported by its source, so open the source before you rely on an answer.
-The judge is a model too, which makes this an estimate.
-
-The scripts and full results are in [eval/](eval/): [failures](eval/failures/results.md),
-[search](eval/results_retrieval.md), [answers](eval/results_answers.md), and the
-[first docs eval](eval/results.md) with 35 questions.
+Older experiments used different scoring or model settings. See the historical [failure results](eval/failures/results.md),
+[retrieval results](eval/results_retrieval.md) and [answer review](eval/results_answers.md).
+A citation can point to an existing page without supporting the answer.
 
 ## How it works
 
@@ -265,8 +223,7 @@ overload, timeout, bad key, not running) hands over to the next one, and the pag
 
 ## Configuration
 
-All settings are environment variables (see [.env.example](.env.example)); keys are read only from the environment
-and never logged.
+The app reads environment variables. See the [example settings](.env.example). Keep credentials out of logs and Git.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -275,7 +232,7 @@ and never logged.
 | `GROQ_API_KEY` | – | Optional. Enables Groq in the chain. |
 | `LLM_PROVIDERS` | `gemini,groq,ollama` | Order of the chat chain; unconfigured providers are skipped. |
 | `CHAT_MODEL` | `gemini-3.8-flash` | Primary Gemini chat model. |
-| `CHAT_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models tried on 429/5xx/timeouts before leaving Gemini. Free tier: Flash 20 requests/day per model, Flash-Lite 500. |
+| `CHAT_FALLBACK_MODELS` | `gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Gemini models tried on 429/5xx/timeouts before leaving Gemini. |
 | `REWRITE_MODEL` | `gemini-3.5-flash-lite` | Tried first for the follow-up rewrite, so that small call does not spend the main model's quota. |
 | `QUOTA_COOLDOWN_SECONDS` | `3600` | After a 429 a model is tried last for the API's `retryDelay` (or this many seconds when the error has none). |
 | `GEMINI_TIMEOUT_SECONDS` | `25` | Per-request timeout for Gemini calls; a timeout hands over to the next model/provider. |
@@ -307,53 +264,42 @@ Embeddings always use `gemini-embedding-2` (`config.EMBEDDING_MODEL`); changing 
 The quick way is to download a prebuilt index (27 MB) from this repository's GitHub Releases:
 
 ```bash
-uv run python -m devops_copilot.index_bundle download    # add --replace to overwrite an existing index
+uv run --locked python -m devops_copilot.index_bundle download
 ```
 
 The file is checked against the SHA-256 in `src/devops_copilot/docs_index.json` before it is used. It holds plain data
 (text and vectors), no pickle files. The licences of the documentation are in
 [DOCS_LICENSES.md](src/devops_copilot/DOCS_LICENSES.md). You still need a Gemini key, because each question is embedded.
 
-To build it yourself:
-
-```bash
-./fetch_docs.sh                          # GitHub Actions + Docker docs into docs_source/ (Git Bash on Windows)
-uv run python -m devops_copilot.ingest   # embeds new chunks only; re-running adds no duplicates
-```
-
-AWS is not covered: the repository only has two short AWS notes (S3 buckets, EC2 instance types) as an example of adding
-your own pages. To add more, put Markdown files under `docs_source/aws/`, map each file to its public URL in
-`docs_source/aws/urls.json` and run ingest again. These files are never part of the published index.
-
-Ingest sends one embedding request per chunk (~2,200 for all docs). On the Gemini free tier (100 embed requests per
-minute, 1,000 per day) per-minute 429s are retried automatically; when the daily quota runs out, ingest stops cleanly,
-keeps what was embedded and rebuilds BM25 to match, so the app works on a partial index. Re-run later to continue.
+For a custom index, [fetch the source docs](fetch_docs.sh) and use the [ingestion module](src/devops_copilot/ingest.py).
+This sends document chunks to Gemini for embedding and can consume quota. The published bundle covers GitHub
+Actions and Docker. The two AWS sample notes are outside that bundle.
 
 ## Operations
 
 - `/health` says that the process runs. `/ready` also reports the database and the docs index (`missing`, `partial` or
   `ready`).
 - Each request writes one JSON log line without message text, file contents or keys.
-- `/metrics` is for Prometheus and answers 404 until you set `METRICS_TOKEN`. Prometheus and a Grafana dashboard are in an
-  optional Compose profile: set `METRICS_TOKEN` and `GRAFANA_ADMIN_PASSWORD` in `.env`, run
-  `docker compose --profile monitoring up` and open <http://127.0.0.1:3000>.
-- Chats are saved in SQLite for 30 days. Each browser gets a random HttpOnly cookie and sees only its own chats.
+- `/metrics` returns 404 until you set `METRICS_TOKEN`. The optional [Compose monitoring profile](docker-compose.yml)
+  includes Prometheus and Grafana.
+- The server checks at startup and hourly for conversations inactive for over 30 days. Their messages and
+  attachments are deleted together. Each browser has an anonymous HttpOnly owner cookie.
+
 - For a server with HTTPS (EC2, Docker Compose, Caddy) see [DEPLOY.md](DEPLOY.md).
 
 ## Development
 
 ```bash
-uv sync                                       # runtime and dev tools
-uv run pytest -m speed tests/test_redact.py tests/test_speed_policy.py   # growth checks without coverage
-uv run pytest --cov                           # LLM, embedding and HTTP calls are faked; coverage floor 85%
-uv run ruff check . && uv run ruff format --check . && uv run mypy
-uv run actionlint && uv run zizmor --offline .github action.yml
-uv run python eval/run_failures.py --check    # the rules must not get worse
+uv sync --locked
+uv run --locked pytest -m speed tests/test_redact.py tests/test_speed_policy.py   # growth checks without coverage
+uv run --locked pytest --cov                           # LLM, embedding and HTTP calls are faked; coverage floor 85%
+uv run --locked ruff check . && uv run --locked ruff format --check . && uv run --locked mypy
+uv run --locked actionlint && uv run --locked zizmor --offline .github action.yml
+uv run --locked python eval/run_failures.py --check    # the rules must not get worse
 ```
 
-The code is in `src/devops_copilot/` as flat modules; each file starts with a short description. All prompts are in
-`prompts.py` and all settings in `config.py`. CI runs the checks above, `pip-audit`, the action on a sample log, a Docker
-build with a smoke test, and a Trivy scan. `refresh-docs.yml` updates the docs index weekly.
+The code is in `src/devops_copilot/` as flat modules; each file starts with a short description. CI runs the checks above, `pip-audit`, the action on a sample log, a Docker
+build with a smoke test, and a Trivy scan. The weekly docs workflow uploads an artifact. Publishing a release is separate.
 
 ## WorkflowTrim
 
@@ -364,8 +310,9 @@ Choose a job timeout using recent successful runs. The analyzer has no timing hi
 
 ## Limitations
 
-- The rules know 37 failures. For anything else you need an LLM.
-- All evaluation logs are synthetic, written to match the real messages of each tool. Real logs are longer and messier.
+- The 37 rules and language parsers cover common failures. New or ambiguous errors may have no diagnosis.
+- A comparison suggests possible links, and the changed files alone cannot establish a cause.
+
 - Redaction uses patterns. A secret in an unusual format can slip through, so do not paste logs you would not share with
   your AI provider. It covers chat messages, workflows, logs and uploaded files.
   Not caught, for example: a value on the line after its name, a Kubernetes `name:`/`value:` pair, escaped JSON inside a
