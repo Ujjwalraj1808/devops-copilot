@@ -58,6 +58,7 @@ class FetchedLog:
     step_completed: str | None
     workflow_path: str | None = None
     workflow: str | None = None
+    comparison: dict | None = None
 
 
 def find_url(text: str) -> RunRef | None:
@@ -89,6 +90,7 @@ class _Session:
     """One fetch: shared deadline, and a client that never follows redirects by itself."""
 
     def __init__(self, token: str | None, transport: httpx.BaseTransport | None):
+        self.remaining: int | None = None
         self.token = token
         self.deadline = time.monotonic() + config.GITHUB_FETCH_SECONDS
         self.client = httpx.Client(
@@ -96,6 +98,10 @@ class _Session:
         )
 
     def read(self, url: str, limit: int, headers: dict[str, str]) -> tuple[httpx.Response, bytes]:
+        if self.remaining is not None:
+            if self.remaining <= 0 or time.monotonic() >= self.deadline:
+                raise LogFetchError("Comparison request budget exhausted.", 504)
+            self.remaining -= 1
         body = bytearray()
         try:
             with self.client.stream("GET", url, headers=headers) as response:
@@ -197,7 +203,9 @@ def _workflow(session: _Session, base: str, run: dict) -> tuple[str | None, str 
     return path, body.decode("utf-8", errors="replace") if response.status_code == 200 else None
 
 
-def fetch(ref: RunRef, transport: httpx.BaseTransport | None = None) -> FetchedLog:
+def fetch(ref: RunRef, transport: httpx.BaseTransport | None = None, *, compare: bool = True) -> FetchedLog:
+    from devops_copilot import changes
+
     session = _Session(os.environ.get("GITHUB_TOKEN") or None, transport)
     base = f"/repos/{ref.owner}/{ref.repo}"
     with session.client:
@@ -211,6 +219,13 @@ def fetch(ref: RunRef, transport: httpx.BaseTransport | None = None) -> FetchedL
         step: dict = next((s for s in job.get("steps") or [] if s.get("conclusion") in FAILED), {})
         text = _job_log(session, base, int(job["id"]))
         path, workflow = _workflow(session, base, run)
+        comparison = None
+        if compare:
+            session.remaining = changes.BUDGET
+            try:
+                comparison = changes.compare(session, base, ref, run, job, workflow, text)
+            except (LogFetchError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                comparison = {"notice": "Comparison unavailable. GitHub metadata could not be read."}
     return FetchedLog(
         text=text,
         repo=f"{ref.owner}/{ref.repo}",
@@ -221,4 +236,5 @@ def fetch(ref: RunRef, transport: httpx.BaseTransport | None = None) -> FetchedL
         step_completed=step.get("completed_at"),
         workflow_path=path,
         workflow=workflow,
+        comparison=comparison,
     )
