@@ -210,6 +210,7 @@ class Build:
         self.warning: tuple[int, str] | None = None
         self.gradle = False
         self.depth = -1
+        self.parents: list[tuple[int, int, str]] = []
 
     def observe(self, i: int, line: str) -> tuple[int, Diagnostic] | None:
         text = line.strip()
@@ -222,22 +223,34 @@ class Build:
                 "Maven -Werror", warning + " (warnings treated as errors)", classification="cause", related=(n,)
             )
         if text == "* What went wrong:":
+            self.parents.clear()
             self.gradle = True
             self.depth = -1
         elif text.startswith(("* ", "BUILD ")):
             self.gradle = False
+        elif self.gradle and text.startswith("Execution failed for task"):
+            self.parents = [(-1, i, text)]
         elif self.gradle and text.startswith("> "):
             depth = len(line) - len(line.lstrip())
+            while self.parents and self.parents[-1][0] >= depth:
+                self.parents.pop()
+            parents = self.parents[-4:]
+            self.parents.append((depth, i, text[2:]))
             if (
-                depth >= self.depth
+                parents
+                and depth >= self.depth
                 and re.search(
-                    r"(?i)not found|does not exist|could not find|received status code|refused|timed out|out of memory|requires |unsupported |permission denied|unknown host|incompatible |no matching |missing |invalid |cannot find|unable to find",
+                    r"(?i)\b(?:received status code [45]\d\d|connection refused|(?:read|connect|connection) timed out|"
+                    r"out of memory|permission denied|unknown host: \S+|UnknownHostException: \S+|"
+                    r"no space left on device|PKIX path building failed|unsupported class file major version \d+)\b",
                     text,
                 )
                 and not re.match(r"> (?:Execution failed|Could not (?:resolve|determine|download)|Run with)", text)
             ):
                 self.depth = depth
-                return i, Diagnostic("Gradle", text[2:], classification="cause")
+                operation = " / ".join(p[2] for p in parents)
+                reason = text[2:] + (f" ({operation})" if operation else "")
+                return i, Diagnostic("Gradle", reason, classification="cause", related=tuple(p[1] for p in parents))
         return None
 
 

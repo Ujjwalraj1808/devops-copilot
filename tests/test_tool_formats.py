@@ -126,3 +126,46 @@ def test_gradle_does_not_promote_generic_failure():
 
 def test_compiler_summary_is_not_a_diagnostic():
     assert run("error: aborted due to previous error\n  --> file.rs:7:2" + EXIT)["status"] == "not_enough_evidence"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Invalid build",
+        "Unsupported operation",
+        "No matching variant",
+        "A dependency was not found in this task",
+        "The task requires additional configuration",
+    ],
+)
+def test_gradle_generic_reason_is_not_conclusive(line):
+    assert run("* What went wrong:\n> " + line + "\n* Try:" + EXIT)["status"] == "not_enough_evidence"
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        "Connection refused",
+        "Permission denied",
+        "Could not GET 'https://example.org/file'. Read timed out",
+        "java.net.UnknownHostException: repo.example",
+    ],
+)
+def test_gradle_innermost_cause(leaf):
+    got = run("* What went wrong:\n> Could not resolve module\n    > " + leaf + "\n* Try:" + EXIT)
+    assert got["status"] == "diagnosed" and leaf in got["root_cause"]
+
+
+def test_gradle_preserves_operation_with_nested_failure():
+    got = run(
+        "* What went wrong:\n> Could not resolve group:lib:1.0\n   > Could not GET 'https://repo.example/file'\n      > Received status code 403 from server: Forbidden\n* Try:"
+        + EXIT
+    )
+    assert "group:lib:1.0" in got["root_cause"] and "403" in got["root_cause"]
+    assert got["first_error"]["line"] == 4
+    assert {e["line"] for e in got["evidence"]} == {2, 3, 4}
+
+
+def test_gradle_unrelated_output_without_operation():
+    got = run("* What went wrong:\n> Connection refused\n* Try:" + EXIT)
+    assert got["status"] == "not_enough_evidence"
