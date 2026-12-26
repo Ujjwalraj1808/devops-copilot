@@ -29,6 +29,13 @@ class History(GitHub):
 
     def __call__(self, request):
         path = request.url.path
+        ref = ghlogs.parse_url(RUN)
+        if path == f"/repos/{ref.owner}/{ref.repo}":
+            self.requests.append(request)
+            return httpx.Response(200, json={"id": 1, "default_branch": "main", "private": False})
+        if path.endswith("/attempts/2"):
+            self.requests.append(request)
+            return httpx.Response(200, json=dict(self.run, run_attempt=2, conclusion="failure"))
         if "/workflows/7/runs" in path:
             self.requests.append(request)
             if self.problem:
@@ -430,3 +437,29 @@ def test_compact_display_keeps_all_json_files():
     assert "file279.py" in report and "file10.py" not in report and "pkg10/" not in report
     assert "+270 more" in report and "+10 more" in report and c["compare_url"] in report
     assert len(report) < 2000
+
+
+def test_pr_metadata_full_budget():
+    h = History()
+    del h.run["repository"]["default_branch"]
+    h.run.update(event="pull_request", head_branch="main", head_repository={"id": 8}, run_attempt=3)
+    h.prior = dict(h.run, run_attempt=1, conclusion="failure")
+    h.runs = [
+        dict(
+            h.good,
+            event="pull_request",
+            head_branch="main",
+            head_repository={"id": 8},
+            id=90,
+            created_at="2025-07-01T00:00:00Z",
+        ),
+        dict(h.good, event="push", head_branch="main", updated_at="2026-01-01T01:00:00Z", run_attempt=1),
+    ]
+    h.diff["files"] = [{"filename": ".github/workflows/ci.yml"}]
+    h.old_log = "##[group]Runner Image\nVersion: 123\n##[endgroup]"
+    h.stored = httpx.Response(200, text=h.old_log.replace("123", "456"))
+    c = h.fetch(RUN + "/attempts/3").comparison
+    assert c["run_id"] == 99 and c["event"] == "push" and c["age_seconds"] == 172800
+    assert c["runner_image"] == "123 -> 456"
+    assert len(h.requests[5:]) == 10
+    assert sum(r.url.host == "api.github.com" for r in h.requests[5:]) == 9
