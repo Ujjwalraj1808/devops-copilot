@@ -151,7 +151,9 @@ Measured on 2026-12-22. The LLM was Gemini 3.5 Flash-Lite, which has a free tier
 
 **Failure diagnosis (historical scorer v1)**, 58 synthetic logs. The rules were written with the 34 `dev` logs. The 24 `holdout` logs were
 written later. This set has been seen and is now used for regression only. Two holdout logs contain no cause.
-See [public log import](eval/failures/real/README.md) for the separate, human-labelled evaluation format.
+The [19 public development logs](eval/failures/real/README.md) helped shape the parser. Their labels are AI drafts
+awaiting human review. Matching 16/16 cause labels on these examples is a regression check.
+It does not estimate accuracy on unseen logs. The other three examples contain symptoms only.
 
 | | Rules only, dev | Rules only, holdout | Rules + LLM, dev | Rules + LLM, holdout |
 |---|---|---|---|---|

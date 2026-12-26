@@ -9,7 +9,7 @@
   title: npm cannot resolve conflicting peer dependencies
   category: dependencies
   priority: 90
-  match: ['npm (?:ERR!|error) (?:code )?ERESOLVE']
+  match: ['npm (?:ERR!|error) (?:code )?\b(?-i:ERESOLVE)\b']
   also: ['npm (?:ERR!|error) (?:Found|Could not resolve dependency|peer )', 'npm (?:ERR!|error) .*peer .* from']
   cause: Two packages need different versions of the same peer dependency, so npm stops instead of installing a mix that may not work.
   fix: |-
@@ -51,8 +51,8 @@
   title: The npm registry rejected the login
   category: authentication
   priority: 90
-  match: ['npm (?:ERR!|error) (?:code )?E40[13]\b', 'npm (?:ERR!|error) (?:code )?ENEEDAUTH']
-  also: ['npm (?:ERR!|error) 40[13]']
+  match: ['npm (?:ERR!|error) (?:code )?\b(?-i:E40[13])\b', 'npm (?:ERR!|error) (?:code )?\b(?-i:ENEEDAUTH)\b']
+  also: ['npm (?:ERR!|error) 40[13]\b']
   cause: npm sent no valid token for this registry or package.
   fix: |-
     Set `registry-url` in actions/setup-node and pass the token to the step:
@@ -86,7 +86,7 @@
   title: Old webpack hashing does not work with OpenSSL 3
   category: compatibility
   priority: 90
-  match: ['ERR_OSSL_EVP_UNSUPPORTED', 'digital envelope routines::unsupported']
+  match: ['\b(?-i:ERR_OSSL_EVP_UNSUPPORTED)\b', 'digital envelope routines::unsupported']
   cause: Node.js 17 and later use OpenSSL 3, which does not offer the MD4 hash that webpack 4 asks for.
   fix: Upgrade to webpack 5 (or a build tool version that uses it). Until then, `NODE_OPTIONS=--openssl-legacy-provider` brings the old hash back.
   verify: Run the build locally with the Node version of the workflow.
@@ -96,7 +96,7 @@
   title: A Python module is not installed
   category: dependencies
   priority: 80
-  match: ['ModuleNotFoundError: No module named [''"](?P<module>[\w.]+)[''"]']
+  match: ['\b(?-i:ModuleNotFoundError)\b: No module named [''"](?P<module>[\w.]+)[''"]']
   cause: Python could not import "{module}". It is missing from the installed requirements, or the step uses a different interpreter than the one that installed them.
   fix: Add the package that provides "{module}" to your dependencies. If it is your own code, install the project (`pip install -e .`) or set `PYTHONPATH`. Use `python -m pip` and `python -m pytest` so both use one interpreter.
   verify: 'Run `python -c "import {module}"` as a step before the failing one.'
@@ -117,7 +117,7 @@
   title: Python requirements contradict each other
   category: dependencies
   priority: 89
-  match: ['ResolutionImpossible', 'ERROR: Cannot install .+ because these package versions have conflicting dependencies']
+  match: ['\b(?-i:ResolutionImpossible)\b', 'ERROR: Cannot install .+ because these package versions have conflicting dependencies']
   also: ['depends on ', 'The conflict is caused by']
   cause: Two of your requirements need versions of the same package that cannot both be installed.
   fix: Loosen or change one of the pins listed in the evidence so that both accept a common version.
@@ -129,7 +129,7 @@
   category: permissions
   priority: 85
   match: ['(?:line \d+: |sh: (?:\d+: )?|^)(?P<path>\.{0,2}/?[\w./-]+): Permission denied\s*$']
-  requires: ['exit code 126']
+  requires: ['exit code 126\b']
   cause: '{path} is in the repository without the executable bit, so the shell may not run it (exit code 126).'
   fix: |-
     ```bash
@@ -145,7 +145,7 @@
   category: environment
   priority: 78
   match: ['(?:line \d+: |sh: (?:\d+: )?)(?P<command>[\w./+-]+): (?:command )?not found\s*$']
-  requires: ['exit code:? 127']
+  requires: ['exit code:? 127\b']
   cause: The shell could not find `{command}` (exit code 127). It is not installed, or its folder is not on PATH.
   fix: Install `{command}` in an earlier step of the same job, or add its folder to `$GITHUB_PATH`. Each job starts on a fresh machine.
   verify: Add `command -v {command}` before the failing step.
@@ -237,7 +237,7 @@
   title: The disk is full
   category: resources
   priority: 96
-  match: ['no space left on device', 'ENOSPC']
+  match: ['no space left on device', '\b(?-i:ENOSPC)\b']
   cause: The machine ran out of disk space during the job.
   fix: Remove what the job does not need before the failing step (for example `docker system prune -af`), copy less into the image with .dockerignore, or use a runner with a larger disk.
   verify: Run `df -h` before and after the failing step.
@@ -247,7 +247,7 @@
   title: The process was killed, most likely for using too much memory
   category: resources
   priority: 84
-  match: ['OOMKilled', 'exit code:? 137\b', 'signal: killed']
+  match: ['\b(?-i:OOMKilled)\b', 'exit code:? 137\b', 'signal: killed']
   cause: The process received SIGKILL. In CI that usually means the memory of the runner or container ran out (exit code 137 = 128 + 9).
   fix: Run fewer things in parallel, raise the container memory limit, or use a larger runner.
   verify: Watch memory with `docker stats` or `free -m` while the step runs.
@@ -257,8 +257,8 @@
   title: Kubernetes cannot pull the image
   category: kubernetes
   priority: 88
-  match: ['ImagePullBackOff', 'ErrImagePull', 'Failed to pull image "(?P<image>[^"]+)"']
-  also: ['Failed to pull image', 'ImagePullBackOff', 'unauthorized']
+  match: ['\b(?-i:ImagePullBackOff)\b', '\b(?-i:ErrImagePull)\b', 'Failed to pull image "(?P<image>[^"]+)"']
+  also: ['Failed to pull image', '\b(?-i:ImagePullBackOff)\b', 'unauthorized']
   cause: The node could not download the image. The name or tag is wrong, the image was not pushed, or the cluster has no pull secret for a private registry.
   fix: Compare the image in the deployment with the tag that CI pushed. For a private registry, create a docker-registry secret and list it in `imagePullSecrets`.
   verify: '`kubectl describe pod <pod>` shows the exact pull error under Events.'
@@ -268,7 +268,7 @@
   title: The container starts and exits again and again
   category: kubernetes
   priority: 82
-  match: ['CrashLoopBackOff', 'back-off restarting failed container']
+  match: ['\b(?-i:CrashLoopBackOff)\b', 'back-off restarting failed container']
   cause: Kubernetes started the container, it exited, and Kubernetes now waits before the next try. The reason is in the log of the container, not in this message.
   fix: Read the log of the previous start (`kubectl logs <pod> --previous`) and fix what it shows. Frequent causes are a missing environment variable, a wrong command and a failing liveness probe.
   verify: '`kubectl get pod <pod>` must stay in Running with a stable restart count.'
@@ -295,7 +295,7 @@
   category: permissions
   priority: 92
   match: ['Permission to (?P<repo>\S+?)(?:\.git)? denied to github-actions\[bot\]']
-  also: ['The requested URL returned error: 403']
+  also: ['The requested URL returned error: 403\b']
   cause: The job token has no write access to {repo}, so the push was rejected with 403.
   fix: |-
     Give this job write access:
@@ -351,7 +351,7 @@
   title: The job cannot request an OIDC token
   category: authentication
   priority: 91
-  match: ['Unable to get ACTIONS_ID_TOKEN_REQUEST_URL', 'Credentials could not be loaded, please check your action inputs']
+  match: ['Unable to get \b(?-i:ACTIONS_ID_TOKEN_REQUEST_URL)\b', 'Credentials could not be loaded, please check your action inputs']
   cause: The cloud login uses OpenID Connect, but the job may not request an ID token.
   fix: |-
     ```yaml
@@ -409,7 +409,11 @@
   title: A network request failed
   category: network
   priority: 70
-  match: ['Could not resolve host:? (?P<host>\S+)', '(?:getaddrinfo )?(?:EAI_AGAIN|ENOTFOUND) (?P<host>\S+)', 'Temporary failure in name resolution', '\b(?:ETIMEDOUT|ECONNRESET)\b']
+  match:
+    - 'Could not resolve host\b(?::? (?P<host>\S+))?'
+    - '\b(?-i:EAI_AGAIN|ENOTFOUND)\b(?: (?P<host>\S+))?'
+    - 'Temporary failure in name resolution'
+    - '\b(?-i:ETIMEDOUT|ECONNRESET)\b'
   cause: The runner could not reach a server. This is often temporary, but a wrong host name or a firewall looks the same.
   fix: Re-run the job once. If it fails again, check the host name in the evidence and add a retry to the command.
   verify: 'Run `curl -sSI https://<host>` in a step before the failing one.'
@@ -419,7 +423,7 @@
   title: The port is already in use
   category: environment
   priority: 85
-  match: ['EADDRINUSE.*?(?P<port>\d{2,5})\s*$', '(?:bind|listen).*:(?P<port>\d{2,5}).*address already in use', 'port is already allocated']
+  match: ['\b(?-i:EADDRINUSE)\b.*?(?P<port>\d{2,5})\s*$', '(?:bind|listen).*:(?P<port>\d{2,5}).*address already in use', 'port is already allocated']
   cause: Another process or service container on the same machine already listens on this port.
   fix: Stop the first process, or map the service to another host port.
   verify: Run `ss -ltnp` before the failing step to see who uses the port.
@@ -429,7 +433,7 @@
   title: The TypeScript compiler found type errors
   category: code
   priority: 75
-  match: ['error TS\d+: ']
+  match: ['error \b(?-i:TS\d+)\b: ']
   cause: The code does not type-check. The evidence shows the first file and line.
   fix: Fix the reported lines. If the same commit compiles locally, compare the TypeScript version and run `npm ci`.
   verify: Run `npx tsc --noEmit`.
