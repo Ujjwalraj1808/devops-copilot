@@ -49,6 +49,9 @@ DIRECT = re.compile(
 
 def _parse(text: str) -> Diagnostic | None:
     body = text.removeprefix("##[error]").removeprefix("[ERROR]").strip()
+    body = re.sub(r"^E\s{2,}(?=\w+Error:)", "", body)
+    if body.startswith("at ") or re.search(r"\.go:\d+ \+0x[\da-f]+$", body):
+        return None
     if m := COMPILER.fullmatch(body):
         file = m["file"]
         message = m["message"].removeprefix("error: ")
@@ -84,7 +87,10 @@ def _parse(text: str) -> Diagnostic | None:
         error.symbol = symbol[1]
     if error.type in {"AssertionError", "AssertionException"}:
         return error
-    if error.type == "RangeError" and re.search(
+    if error.type == "ModuleNotFoundError" and re.fullmatch(r"[\w.]+", error.message):
+        error.symbol = error.message
+        error.classification = "cause"
+    elif error.type == "RangeError" and re.search(
         r"\b(?:bad port -?\d+|port\b.{0,60}(?:out of range|must be|outside))", error.message, re.IGNORECASE
     ):
         error.symbol = "port"
@@ -162,27 +168,84 @@ def mask_retries(lines: list["Line"], region: range) -> None:
             start = i + 1
 
 
+# Match a terminal diagnostic, or one connected to a failure summary from the same tool.
+RECOVERY = re.compile(
+    r"^(?:--- PASS:|PASS\b|ok\b|test .+ \.\.\. ok\b)|\b(?:continuing without|falling back to|retry succeeded)\b",
+    re.IGNORECASE,
+)
+OTHER_FAILURE = re.compile(
+    r"^(?:--- FAIL:|FAILED |FAIL |test .+ \.\.\. FAILED|\d+ problems?\b|ERROR: (?!could not compile)|Fatal: )"
+)
+
+
+def _family(error: Diagnostic) -> str:
+    if error.type in {"Go compile", "panic", "data race"}:
+        return "go"
+    if error.type.startswith("E0") or error.type in {"linker", "rustc"}:
+        return "rust"
+    if error.type in {"javac", "Maven", "Gradle"}:
+        return "java"
+    if error.type.startswith("TS"):
+        return "ts"
+    return error.type
+
+
 def find(lines: list["Line"], region: range) -> tuple[int, Diagnostic] | None:
+    """Mask stale diagnostics in the working copy before YAML rules and first-error selection."""
+    from dataclasses import replace
+
     def body(i: int) -> str:
         return lines[i].text[:400].strip()
 
-    symptom = None
+    pending: list[tuple[int, Diagnostic]] = []
     header = False
+    summary = ""
+
+    def discard() -> None:
+        for index, _ in pending:
+            lines[index] = replace(lines[index], text="")
+        pending.clear()
+
     for i in region:
         text = body(i)
-        if text.startswith("##[group]"):
+        if text.startswith("##[group]Run "):
             header = True
-        elif text.startswith("##[endgroup]"):
+            continue
+        if text.startswith("##[endgroup]"):
             header = False
-        elif not header and (error := _parse(text)):
-            if error.classification == "cause":
-                break
-            if symptom is None:
-                symptom = (i, error)
-    else:
-        if symptom is None:
-            return None
-        i, error = symptom
+            continue
+        if header:
+            continue
+        if RECOVERY.search(text):
+            discard()
+            summary = ""
+            continue
+        if re.match(r"error: (?:could not compile|aborting due to)", text):
+            summary = "rust"
+        elif re.match(r"(?:\[ERROR\] )?(?:BUILD FAIL|Compilation failure)", text):
+            summary = "java"
+        elif text.startswith(("--- FAIL:", "FAIL\t")) and pending and pending[-1][1].type == "data race":
+            summary = "go"
+        elif re.match(r"Found \d+ errors?", text):
+            summary = "ts"
+        elif OTHER_FAILURE.match(text):
+            discard()
+            summary = ""
+            continue
+        elif error := _parse(text):
+            if pending and _family(pending[-1][1]) != _family(error):
+                discard()
+            pending.append((i, error))
+            summary = ""
+        if summary and pending and _family(pending[-1][1]) != summary:
+            discard()
+
+    if not pending:
+        return None
+    if not summary and region.stop - pending[-1][0] > 32:
+        discard()
+        return None
+    i, error = next((item for item in pending if item[1].classification == "cause"), pending[-1])
     _location(
         error,
         [body(j) for j in range(max(region.start, i - 12), i)],
