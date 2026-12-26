@@ -744,7 +744,9 @@ def to_markdown(result: dict) -> str:
 def events(result: dict) -> Iterator[dict]:
     """The same SSE events as every other answer; the done event carries the result card."""
     text = to_markdown(result)
-    yield {"event": "delta", "text": text}
+    # The delta becomes chat history. Keep comparison metadata in the card only.
+    history = to_markdown({k: v for k, v in result.items() if k != "comparison"}) if "comparison" in result else text
+    yield {"event": "delta", "text": history}
     yield {
         "event": "done",
         "sources": result["sources"],

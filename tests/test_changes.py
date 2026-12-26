@@ -162,3 +162,53 @@ def test_possible_only(line, path):
         assert 1 <= len(possible) <= 3 and path in possible[0] and "Possible" in possible[0]
     else:
         assert possible == []
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"), [(401, "permission"), (403, "permission"), (404, "404"), (429, "rate limit"), (0, "timed out")]
+)
+def test_optional_failure(code, reason):
+    h = History()
+
+    def fail(req):
+        if not code:
+            raise httpx.ReadTimeout("secret")
+        return httpx.Response(code)
+
+    h.problem = fail
+    fetched = h.fetch()
+    assert "boom" in fetched.text
+    assert reason in fetched.comparison["notice"].lower()
+
+
+def test_untrusted_and_prompt(monkeypatch):
+    from devops_copilot import providers
+
+    h = History()
+    secret = "ghp_" + "x" * 36
+    nasty = "canary/" + secret + "/<img>@team[link](url)\n" + "z" * 400
+    h.run["head_branch"] = h.good["head_branch"] = nasty
+    h.diff.update(files=[{"filename": nasty, "patch": "diff-marker"}], commits=[{"message": "commit-marker"}])
+    c = h.fetch().comparison
+    for value in (c["branch"], c["files"]["other"][0]):
+        assert len(value) <= 160 and "canary" in value
+        assert all(x not in value for x in (secret, "<", "@", "[link]", "\n"))
+    assert "marker" not in str(c)
+    seen = []
+
+    def fake(*args):
+        seen.append(str(args))
+        return iter([])
+
+    monkeypatch.setattr(providers, "stream", fake)
+    result = diagnose.diagnose(diagnose.Request("Error: boom", comparison=c), cli.NoDocs(), True, {})
+    assert seen and "canary" not in str(seen)
+    assert "canary" not in next(diagnose.events(result))["text"]
+
+
+def test_budget_is_hard(monkeypatch):
+    from devops_copilot import changes
+
+    monkeypatch.setattr(changes, "BUDGET", 1)
+    h = History()
+    assert "notice" in h.fetch().comparison and len(h.requests) == 6

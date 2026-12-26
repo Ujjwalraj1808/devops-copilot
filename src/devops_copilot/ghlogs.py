@@ -224,7 +224,9 @@ def fetch(ref: RunRef, transport: httpx.BaseTransport | None = None, *, compare:
             session.remaining = changes.BUDGET
             try:
                 comparison = changes.compare(session, base, ref, run, job, workflow, text)
-            except (LogFetchError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            except LogFetchError as exc:
+                comparison = {"notice": changes.failure(exc)}
+            except (ValueError, TypeError, KeyError, AttributeError, RecursionError, IndexError, OverflowError):
                 comparison = {"notice": "Comparison unavailable. GitHub metadata could not be read."}
     return FetchedLog(
         text=text,

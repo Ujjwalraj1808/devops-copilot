@@ -4,7 +4,7 @@ import re
 from pathlib import PurePosixPath
 from urllib.parse import urlencode
 
-from devops_copilot import ghlogs
+from devops_copilot import ghlogs, redact
 from devops_copilot.workflow_verification import parse_yaml
 
 BUDGET = 10
@@ -67,7 +67,7 @@ def compare(
     result: dict = {
         "run_id": rid,
         "run_url": f"{root}/actions/runs/{rid}/attempts/{attempt}",
-        "branch": previous["head_branch"],
+        "branch": _safe(previous["head_branch"]),
         "fallback": fallback,
     }
 
@@ -85,24 +85,30 @@ def compare(
             result["notice"] = "Histories diverged or moved backwards. GitHub shows changes from the merge base only."
         paths = [row["filename"] for row in data["files"]]
         for path in paths:
-            result["files"].setdefault(_category(path), []).append(path)
+            result["files"].setdefault(_category(path), []).append(_safe(path))
         if len(paths) >= 300:
             result["truncated"] = True
         if workflow and (run.get("path") or "").split("@")[0] in paths:
             _, before = ghlogs._workflow(session, base, previous)
             if before:
-                result["workflow_changes"] = _workflow_changes(before, workflow)
+                try:
+                    result["workflow_changes"] = _workflow_changes(before, workflow)
+                except (TypeError, AttributeError, ValueError, RecursionError):
+                    result["workflow_notice"] = "Workflow settings could not be compared."
             else:
                 result["workflow_notice"] = "Previous workflow unavailable."
     current = _image(text)
     if current:
-        suffix = f"/attempts/{attempt}" if rid == ref.run_id or attempt > 1 else ""
-        jobs = session.json(f"{base}/actions/runs/{rid}{suffix}/jobs?per_page=100")["jobs"]
-        matches = [j for j in jobs if j["name"] == job["name"] and j["conclusion"] == "success"]
-        if len(matches) == 1:
-            image = _image(ghlogs._job_log(session, base, int(matches[0]["id"])))
-            if image and image != current:
-                result["runner_image"] = f"{image} -> {current}"
+        try:
+            suffix = f"/attempts/{attempt}" if rid == ref.run_id or attempt > 1 else ""
+            jobs = session.json(f"{base}/actions/runs/{rid}{suffix}/jobs?per_page=100")["jobs"]
+            matches = [j for j in jobs if j["name"] == job["name"] and j["conclusion"] == "success"]
+            if len(matches) == 1:
+                image = _image(ghlogs._job_log(session, base, int(matches[0]["id"])))
+                if image and image != current:
+                    result["runner_image"] = f"{image} -> {current}"
+        except ghlogs.LogFetchError as exc:
+            result["image_notice"] = "Runner image: " + failure(exc)
     return result
 
 
@@ -143,6 +149,8 @@ def _category(path: str) -> str:
 
 
 def _settings(text: str) -> dict[str, str]:
+    if re.search(r"(?:^|\s)[*&]\S", text):
+        raise ValueError
     jobs = parse_yaml(text).get("jobs", {})
     values = {}
     for name, job in jobs.items():
@@ -158,7 +166,7 @@ def _settings(text: str) -> dict[str, str]:
 
 def _workflow_changes(before: str, after: str) -> list[str]:
     old, new = _settings(before), _settings(after)
-    return [f"{k}: {old[k]} -> {v}" for k, v in new.items() if k in old and v != old[k]][:20]
+    return [f"{_safe(k)}: {_safe(old[k])} -> {_safe(v)}" for k, v in new.items() if k in old and v != old[k]][:20]
 
 
 def _image(text: str) -> str | None:
@@ -191,3 +199,26 @@ def suspects(comparison: dict, result: dict) -> list[str]:
     if re.search(r"docker build.*fail|failed to solve:|Dockerfile:\d+", proof, re.IGNORECASE):
         reasons.extend(f"Possible: {p} changed and the Docker build failed." for p in files.get("Dockerfile", []))
     return reasons[:3]
+
+
+def failure(exc: ghlogs.LogFetchError) -> str:
+    reason = {
+        404: "run or commit missing or private (404)",
+        429: "rate limit reached",
+        504: "request timed out",
+        413: "response too large",
+        403: "insufficient permission",
+    }.get(exc.status, "GitHub request failed")
+    if "HTTP 429" in str(exc):
+        reason = "rate limit reached"
+    elif "HTTP 403" in str(exc) or "rejected" in str(exc):
+        reason = "insufficient permission"
+    return f"Comparison unavailable ({reason})."
+
+
+def _safe(value: str) -> str:
+    if len(value) > 4096:
+        return "(oversized value omitted)"
+    clean = redact.redact(value)[0]
+    display = "".join(c if c.isprintable() else " " for c in clean)
+    return re.sub(r"[^\w ./+:=-]", "·", display)[:160]
