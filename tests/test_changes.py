@@ -414,3 +414,19 @@ def test_workflow_signal(job, step, count):
         assert "runs-on" in str(suspects)
     if count == 2:
         assert "actions/checkout" in str(suspects)
+
+
+def test_compact_display_keeps_all_json_files():
+    h = History()
+    h.diff["files"] = [{"filename": f"src/file{i}.py"} for i in range(280)] + [
+        {"filename": f"pkg{i}/package.json"} for i in range(20)
+    ]
+    c = h.fetch().comparison
+    result = diagnose.diagnose(diagnose.Request("src/file279.py:2: error", comparison=c), cli.NoDocs(), False, {})
+    data = result["comparison"]
+    report = data["markdown"]
+    assert len(data["files"]["other"]) == 280 and len(data["files"]["dependencies"]) == 20
+    assert report.index("Possible:") < report.index("Compared with")
+    assert "file279.py" in report and "file10.py" not in report and "pkg10/" not in report
+    assert "+270 more" in report and "+10 more" in report and c["compare_url"] in report
+    assert len(report) < 2000

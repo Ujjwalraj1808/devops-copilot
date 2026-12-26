@@ -106,24 +106,27 @@ uv run devops-copilot analyze .                                                 
 
 ## What changed since the last success?
 
-Run URLs and the Action compare the same workflow, event and head branch (including fork identity).
-The report names the successful run and labels a default-branch fallback. A re-run checks up to two preceding
+For pull requests, run URLs and the Action compare against the newer of two successful runs of the same
+workflow: the same event on the same head branch (including fork identity), or a default-branch push.
+Other events prefer the same branch and event, falling back to a default-branch push.
+The report names the baseline, event and age relative to the failed run. A re-run checks up to two preceding
 attempts first. History searches inspect up to 100 successes per branch. A diverged history shows GitHub's
-merge-base comparison, which may omit changes removed by a force push. GitHub lists up to 300 changed files.
+merge-base comparison, which may omit changes removed by a force push. GitHub lists up to 300 changed files. JSON retains all returned paths. Summaries show ten per category.
 Only a matching successful job with a runner image header can provide an image comparison.
 
 **Example** (illustrative output for a missing module):
 
 ```text
 What changed
-Compared with run 481 on feature/cart (same branch).
+- Possible: yarn.lock changed and a module is missing.
+
+Compared with run 481 on feature/cart (pull_request, same branch, 2 hours earlier).
 Compare 2 commits
 - workflow: .github/workflows/ci.yml
 - dependencies: yarn.lock
 - build runs-on: ubuntu-22.04 -> ubuntu-24.04
 - build actions/checkout: v4 -> v6
 - Runner image: 20260101.1.0 -> 20260108.1.0
-- Possible: yarn.lock changed and a module is missing.
 ```
 
 Possible links never change the diagnosis or confidence. Comparison metadata stays out of model prompts.

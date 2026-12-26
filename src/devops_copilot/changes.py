@@ -337,6 +337,9 @@ def _safe(value: str) -> str:
 
 def markdown(data: dict) -> str:
     lines = ["### What changed", ""]
+    if data["suspects"]:
+        lines.extend(f"- `{reason}`" for reason in data["suspects"])
+        lines.append("")
     if "run_id" in data:
         label = "default branch fallback" if data["fallback"] else "same branch"
         lines.append(
@@ -350,11 +353,12 @@ def markdown(data: dict) -> str:
     for category in ("workflow", "dependencies", "Dockerfile", "build", "other"):
         names = data.get("files", {}).get(category, [])
         if names:
-            lines.append(f"- {category}: " + ", ".join(f"`{name}`" for name in names))
+            lines.append(f"- {category}: " + ", ".join(f"`{name}`" for name in names[:10]))
+            if len(names) > 10:
+                lines[-1] += f" (+{len(names) - 10} more)"
     if data.get("truncated"):
         lines.append("- GitHub may have truncated the file list at 300.")
     lines.extend(f"- `{change}`" for change in data.get("workflow_changes", []))
     if data.get("runner_image"):
         lines.append(f"- Runner image: `{data['runner_image']}`")
-    lines.extend(f"- `{reason}`" for reason in data["suspects"])
     return "\n".join(lines)
