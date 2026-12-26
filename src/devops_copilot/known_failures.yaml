@@ -176,7 +176,9 @@
   title: Docker Hub pull rate limit reached
   category: docker
   priority: 93
-  match: ['toomanyrequests', 'You have reached your (?:unauthenticated )?pull rate limit']
+  match:
+    - '(?:error response from daemon:|failed to pull (?:image )?|docker\.io/|registry[-.\w]+/|pulling image ).{0,500}\btoomanyrequests\b'
+    - '(?:^|:\s*)(?:toomanyrequests:\s*)?You have reached your (?:unauthenticated )?pull rate limit'
   cause: Docker Hub limits pulls per account or address, and shared runners use up the anonymous limit quickly.
   fix: |-
     Log in before pulling, or use a mirror:
