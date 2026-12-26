@@ -198,22 +198,60 @@ def _image(text: str) -> str | None:
     return match[1] if match else None
 
 
+_WORKSPACE = re.compile(r"^(?:/(?:home|Users)/runner/work|[A-Za-z]:/a|/__w)/([^/]+)/\1/", re.IGNORECASE)
+_LOCATION = re.compile(
+    r"""File\s+["']([^"']+)["'],\s*line\s+\d+|(?<![\w./\\-])((?:[A-Za-z]:)?[\w./\\-]+):(?:\d+\b|\[\d+,\d+\])"""
+)
+_VENDOR = {".venv", "site-packages", "node_modules"}
+
+
+def _vendor(path: str) -> bool:
+    return bool(_VENDOR.intersection(path.casefold().split("/")))
+
+
+def _resolve(location: str, paths: list[str]) -> str | None:
+    location = location.replace("\\", "/")
+    if _vendor(location) or ".." in location.split("/"):
+        return None
+    windows = bool(re.match(r"^[A-Za-z]:/", location))
+    location = _WORKSPACE.sub("", location).removeprefix("./")
+    absolute = location.startswith("/")
+    location = location.lstrip("/")
+    if not location:
+        return None
+    key = location.casefold() if windows else location
+    matches = []
+    for path in paths:
+        candidate = path.casefold() if windows else path
+        if candidate == key or candidate.endswith("/" + key) or (absolute and key.endswith("/" + candidate)):
+            matches.append(path)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _locations(files: dict, rows: list[dict]) -> dict[str, int]:
+    paths = [p for names in files.values() for p in names if not _vendor(p)]
+    found = {}
+    for row in rows:
+        for match in _LOCATION.finditer(row["text"]):
+            path = _resolve(match[1] or match[2], paths)
+            if path:
+                found.setdefault(path, row["line"])
+    return found
+
+
 def suspects(comparison: dict, result: dict) -> list[str]:
     """Use only cited diagnostic lines, never upgrade the diagnosis."""
     files = comparison.get("files", {})
     proof = "\n".join(e["text"] for e in result["evidence"])
     if result.get("first_error"):
         proof += "\n" + result["first_error"]["text"]
-    locations = set(re.findall(r"(?<![\w./-])(?:\./)?([\w./-]+):\d+\b", proof))
-    error = result.get("error") or {}
-    if error.get("file") and error.get("line"):
-        locations.add(error["file"])
-    reasons = [
-        f"Possible: {path} changed and the error points there."
-        for paths in files.values()
-        for path in paths
-        if path in locations
-    ]
+    rows = list(result["evidence"])
+    if result.get("first_error"):
+        rows.append(result["first_error"])
+    if not rows and len(result.get("excerpt", [])) == 1:
+        rows = result["excerpt"]
+    locations = _locations(files, rows)
+    reasons = [f"Possible: {path} changed and log line {n} points there." for path, n in locations.items()]
     # A relative import or a manifest from a different ecosystem is weak evidence.
     manifests: set[str] = set()
     if re.search(r"""Cannot find (?:module|package) ['"][@\w-]""", proof):

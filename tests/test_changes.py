@@ -301,3 +301,41 @@ def test_fork_named_main(newer):
     ]
     assert h.fetch().comparison["run_id"] == (98 if newer else 99)
     assert [r.url.params["event"] for r in h.requests if r.url.path.endswith("/runs")] == ["pull_request", "push"]
+
+
+def links(log, paths):
+    c = {"files": {"other": paths}}
+    return diagnose.diagnose(diagnose.Request(log, comparison=c), cli.NoDocs(), False, {})["comparison"]["suspects"]
+
+
+@pytest.mark.parametrize(
+    ("text", "path"),
+    [
+        ("/home/runner/work/app/app/src/a.py:3: error", "src/a.py"),
+        ('File "/home/runner/work/app/app/src/a.py", line 3', "src/a.py"),
+        (r"D:\a\app\app\src\a.py:3: error", "src/a.py"),
+        ("/Users/runner/work/app/app/src/a.py:3: error", "src/a.py"),
+        ("/__w/app/app/src/a.py:3: error", "src/a.py"),
+        ("[ERROR] /abs/A.java:[10,5] incompatible types", "A.java"),
+        ("src/x.rs:3: error", "crate/src/x.rs"),
+        ("sum_test.go:9: error", "pkg/sum_test.go"),
+    ],
+)
+def test_locations(text, path):
+    assert path in links(text, [path])[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "paths"),
+    [
+        ("src/x.rs:3: error", ["crate/src/x.rs", "lib/src/x.rs"]),
+        ("src/x.rs:3: error", ["crate/notsrc/x.rs"]),
+        ("sum_test.go:9: error", ["a/sum_test.go", "b/sum_test.go"]),
+        ("node_modules/x/a.js:9: error", ["node_modules/x/a.js"]),
+        ("site-packages/x/a.py:2: error", ["site-packages/x/a.py"]),
+        (".venv/pkg/a.py:2: error", [".venv/pkg/a.py"]),
+        ("a.py:2: error", [".venv/pkg/a.py"]),
+    ],
+)
+def test_ambiguous_or_vendor(text, paths):
+    assert not links(text, paths)
