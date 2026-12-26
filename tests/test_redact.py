@@ -91,19 +91,27 @@ def test_redaction_is_stable_and_fast():
     assert SECRETS["github-token"] not in once
 
 
-# Linux runners report thread CPU time at high resolution. Windows CPU ticks are too coarse.
-clock_ns = time.perf_counter_ns if sys.platform == "win32" else time.thread_time_ns
+# Wall time includes preemption. Batch through several 15.625 ms Windows CPU ticks
+# so even small inputs have measurable costs, then normalize by invocation count.
+clock_ns = time.thread_time_ns
+MIN_SAMPLE_NS = 78_125_000 if sys.platform == "win32" else 1
 
 
 def check_growth(text, operation=redact.redact):
     """Fit cost per doubling over four sizes so one noisy pair cannot dominate the estimate."""
     inputs = [text[-(len(text) // divisor) :] for divisor in (8, 4, 2, 1)]
-    samples: list[list[int]] = [[], [], [], []]
+    samples: list[list[float]] = [[], [], [], []]
     for order in ((0, 1, 2, 3), (3, 2, 1, 0), (1, 3, 0, 2)):
         for i in order:
             start = clock_ns()
-            operation(inputs[i])
-            samples[i].append(clock_ns() - start)
+            count = 0
+            while True:
+                operation(inputs[i])
+                count += 1
+                elapsed = clock_ns() - start
+                if elapsed >= MIN_SAMPLE_NS:
+                    break
+            samples[i].append(elapsed / count)
     costs = [median(group) for group in samples]
     slope, _ = linear_regression(range(len(inputs)), [log2(cost) for cost in costs])
     ratio = 2**slope
