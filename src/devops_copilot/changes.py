@@ -222,3 +222,26 @@ def _safe(value: str) -> str:
     clean = redact.redact(value)[0]
     display = "".join(c if c.isprintable() else " " for c in clean)
     return re.sub(r"[^\w ./+:=-]", "·", display)[:160]
+
+
+def markdown(data: dict) -> str:
+    lines = ["### What changed", ""]
+    if "run_id" in data:
+        label = "default branch fallback" if data["fallback"] else "same branch"
+        lines.append(f"Compared with [run {data['run_id']}]({data['run_url']}) on `{data['branch']}` ({label}).")
+        if data.get("compare_url"):
+            lines.append(f"[Compare {data['commits']} commits]({data['compare_url']})")
+    for field in ("notice", "workflow_notice", "image_notice"):
+        if field in data:
+            lines.extend(["", data[field]])
+    for category in ("workflow", "dependencies", "Dockerfile", "build", "other"):
+        names = data.get("files", {}).get(category, [])
+        if names:
+            lines.append(f"- {category}: " + ", ".join(f"`{name}`" for name in names))
+    if data.get("truncated"):
+        lines.append("- GitHub may have truncated the file list at 300.")
+    lines.extend(f"- `{change}`" for change in data.get("workflow_changes", []))
+    if data.get("runner_image"):
+        lines.append(f"- Runner image: `{data['runner_image']}`")
+    lines.extend(f"- `{reason}`" for reason in data["suspects"])
+    return "\n".join(lines)

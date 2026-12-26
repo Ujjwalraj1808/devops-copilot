@@ -2,7 +2,7 @@ import httpx
 import pytest
 from test_ghlogs import RUN, SHA, GitHub
 
-from devops_copilot import cli, diagnose
+from devops_copilot import cli, diagnose, ghlogs
 
 OLD = "b" * 40
 
@@ -212,3 +212,38 @@ def test_budget_is_hard(monkeypatch):
     monkeypatch.setattr(changes, "BUDGET", 1)
     h = History()
     assert "notice" in h.fetch().comparison and len(h.requests) == 6
+
+
+def test_surfaces(monkeypatch, capsys):
+    import json
+
+    from devops_copilot import mcp_server
+
+    h = History()
+    h.diff["files"] = [{"filename": "yarn.lock"}]
+    original = ghlogs.fetch
+    monkeypatch.setattr(ghlogs, "fetch", lambda ref, **kw: original(ref, httpx.MockTransport(h), **kw))
+    monkeypatch.setattr(cli, "open_docs", cli.NoDocs)
+    monkeypatch.setattr(mcp_server, "docs", cli.NoDocs)
+    args = ["diagnose", RUN, "--no-source", "--no-llm"]
+    cli.main(args + ["--json"])
+    expected = json.loads(capsys.readouterr().out)["comparison"]
+    assert expected["files"]["dependencies"] == ["yarn.lock"]
+    assert mcp_server.diagnose_log(run_url=RUN)["comparison"] == expected
+    result = diagnose.diagnose(diagnose.from_message(RUN), cli.NoDocs(), False, {})
+    done = list(diagnose.events(result))[-1]["diagnosis"]
+    assert done["comparison"] == expected and "yarn.lock" in done["comment"]
+    cli.main(args)
+    assert "What changed" in capsys.readouterr().out
+    h.requests.clear()
+    cli.main(args + ["--no-compare", "--json"])
+    assert "comparison" not in json.loads(capsys.readouterr().out) and len(h.requests) == 5
+    assert "comparison" not in mcp_server.diagnose_log(log="Error: boom")
+
+
+def test_action_and_web():
+    from pathlib import Path
+
+    assert "--no-compare" in Path("scripts/action.sh").read_text(encoding="utf8")
+    assert "contents: read" in Path("action.yml").read_text(encoding="utf8")
+    assert "d.comparison" in Path("src/devops_copilot/static/index.html").read_text(encoding="utf8")

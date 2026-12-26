@@ -478,6 +478,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
     result = _diagnose_log(request, retriever, use_llm, stats)
     if request.comparison is not None:
         result["comparison"] = {**request.comparison, "suspects": changes.suspects(request.comparison, result)}
+        result["comparison"]["markdown"] = changes.markdown(result["comparison"])
     return result
 
 
@@ -734,6 +735,8 @@ def to_markdown(result: dict) -> str:
         out += [f"**How to verify:** {_no_mentions(result['verify'])}", ""]
     if result["sources"]:
         out += ["**Documentation:** " + ", ".join(f"[{s['title']}]({s['url']})" for s in result["sources"]), ""]
+    if result.get("comparison"):
+        out += [result["comparison"]["markdown"], ""]
     made_by = {"rules": "built-in rules", "llm": "an AI model", "rules+llm": "built-in rules and an AI model"}[
         result["method"]
     ]
@@ -777,8 +780,8 @@ def split_workflow(message: str) -> tuple[str, str | None]:
     return re.sub(r"^[ \t]*```[^\n`]*$", "", message, flags=re.MULTILINE), workflow
 
 
-def from_url(ref: ghlogs.RunRef, note: str = "") -> Request:
-    fetched = ghlogs.fetch(ref)
+def from_url(ref: ghlogs.RunRef, note: str = "", *, compare: bool = True) -> Request:
+    fetched = ghlogs.fetch(ref) if compare else ghlogs.fetch(ref, compare=False)
     source = {
         "kind": "url",
         "url": fetched.run_url,
@@ -787,7 +790,14 @@ def from_url(ref: ghlogs.RunRef, note: str = "") -> Request:
         "workflow": fetched.workflow_path,
     }
     return Request(
-        fetched.text, fetched.workflow, note, source, fetched.step, fetched.step_started, fetched.step_completed
+        fetched.text,
+        fetched.workflow,
+        note,
+        source,
+        fetched.step,
+        fetched.step_started,
+        fetched.step_completed,
+        fetched.comparison,
     )
 
 

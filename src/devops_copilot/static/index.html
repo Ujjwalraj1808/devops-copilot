@@ -239,6 +239,7 @@
             <label class="sr" for="diagYaml">Workflow YAML</label>
             <textarea id="diagYaml" rows="5" maxlength="40000" placeholder=".github/workflows/ci.yml" spellcheck="false"></textarea>
           </details>
+          <label class="ai"><input type="checkbox" id="diagCompare" checked> Compare run URLs with prior success</label>
           <label class="ai"><input type="checkbox" id="diagAi" checked> Use AI (secrets are removed first)</label>
         </div>
         <button type="submit" class="send" id="diagBtn">Diagnose</button>
@@ -459,6 +460,7 @@ function renderDiagnosis(d) {
     if (notes.length) html += `<ul class="findings">${notes.map(n => `<li>${escapeHtml(n)}</li>`).join("")}</ul>`;
     html += `<details><summary>Complete changed workflow</summary>${codeBlock(d.patch.content.replace(/\n$/, ""), "yaml")}</details>`;
   }
+  if (d.comparison) html += render(d.comparison.markdown, []);
   if (d.verify) html += `<h6>How to verify</h6><div>${render(d.verify, [])}</div>`;
   const removed = Object.values(d.redacted || {}).reduce((a, b) => a + b, 0);
   if (removed) html += `<p class="note">🔒 ${removed} secret${removed === 1 ? " was" : "s were"} removed before it was saved or sent to an AI.</p>`;
@@ -786,7 +788,7 @@ function submitDiagnosis() {
   const text = $("diag").value.trim();
   if (!text) { $("diag").focus(); return; }
   $("diag").value = "";
-  if (RUN_URL.test(text)) startDiagnosis({url: text}, "Diagnose this failure: " + text);
+  if (RUN_URL.test(text)) startDiagnosis({url: text, compare: $("diagCompare").checked}, "Diagnose this failure: " + text);
   else startDiagnosis({text}, "Diagnose this failure:\n````log\n" + (text.length > 4000 ? "…\n" + text.slice(-4000) : text) + "\n````");
 }
 $("attachLog").addEventListener("click", () => $("logPicker").click());
