@@ -1,6 +1,7 @@
 """Optional bounded run comparison. Only the failed repository is queried."""
 
 import re
+from datetime import datetime
 from pathlib import PurePosixPath
 from urllib.parse import urlencode
 
@@ -22,16 +23,19 @@ def _previous(session: ghlogs._Session, base: str, ref: ghlogs.RunRef, run: dict
     origin = (run.get("head_repository") or {}).get("id")
     branch = run.get("head_branch")
     default = repo.get("default_branch")
+    choices: list[tuple[dict, bool]] = []
+    pr = run["event"] in {"pull_request", "pull_request_target"}
     for fallback in (False, True):
         if fallback and not default:
             default = session.json(base)["default_branch"]
+        event = "push" if fallback else run["event"]
         name = default if fallback else branch
         identity = repo.get("id") if fallback else origin
-        if not name or not identity or (fallback and name == branch and identity == origin):
+        if not name or not identity or (fallback and name == branch and identity == origin and event == run["event"]):
             continue
         query = urlencode(
             {
-                "event": run["event"],
+                "event": event,
                 "branch": name,
                 "status": "success",
                 "created": "<" + run["created_at"],
@@ -43,7 +47,7 @@ def _previous(session: ghlogs._Session, base: str, ref: ghlogs.RunRef, run: dict
             r
             for r in rows
             if r.get("workflow_id") == workflow
-            and r.get("event") == run["event"]
+            and r.get("event") == event
             and r.get("conclusion") == "success"
             and r.get("head_branch") == name
             and (r.get("head_repository") or {}).get("id") == identity
@@ -52,8 +56,18 @@ def _previous(session: ghlogs._Session, base: str, ref: ghlogs.RunRef, run: dict
             and (r.get("updated_at") or r["created_at"]) <= run["created_at"]
         ]
         if matches:
-            return max(matches, key=lambda r: (r["created_at"], r["id"])), fallback
-    return {}, False
+            choices.append((max(matches, key=lambda r: (r["created_at"], r["id"])), fallback))
+            if not pr:
+                break
+    return max(choices, key=lambda item: (item[0]["created_at"], not item[1]), default=({}, False))
+
+
+def _age(seconds: int) -> str:
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60), ("second", 1)):
+        if seconds >= size or size == 1:
+            count = seconds // size
+            return f"{count} {unit}" + ("s" if count != 1 else "")
+    raise ValueError
 
 
 def compare(
@@ -65,7 +79,12 @@ def compare(
     root = f"https://github.com/{ref.owner}/{ref.repo}"
     rid = int(previous["id"])
     attempt = int(previous.get("run_attempt", 1))
+    end = run.get("run_started_at") or run["created_at"]
+    start = previous.get("run_started_at") or previous["created_at"]
+    age = int((datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds())
     result: dict = {
+        "event": _safe(previous["event"]),
+        "age_seconds": max(0, age),
         "run_id": rid,
         "run_url": f"{root}/actions/runs/{rid}/attempts/{attempt}",
         "branch": _safe(previous["head_branch"]),
@@ -247,7 +266,9 @@ def markdown(data: dict) -> str:
     lines = ["### What changed", ""]
     if "run_id" in data:
         label = "default branch fallback" if data["fallback"] else "same branch"
-        lines.append(f"Compared with [run {data['run_id']}]({data['run_url']}) on `{data['branch']}` ({label}).")
+        lines.append(
+            f"Compared with [run {data['run_id']}]({data['run_url']}) on `{data['branch']}` ({data['event']}, {label}, {_age(data['age_seconds'])} earlier)."
+        )
         if data.get("compare_url"):
             lines.append(f"[Compare {data['commits']} commits]({data['compare_url']})")
     for field in ("notice", "workflow_notice", "image_notice"):

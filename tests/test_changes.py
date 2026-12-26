@@ -33,7 +33,9 @@ class History(GitHub):
             self.requests.append(request)
             if self.problem:
                 return self.problem(request)
-            return httpx.Response(200, json={"workflow_runs": self.runs})
+            params = request.url.params
+            rows = [r for r in self.runs if r["event"] == params["event"] and r["head_branch"] == params["branch"]]
+            return httpx.Response(200, json={"workflow_runs": rows})
         if "/compare/" in path:
             self.requests.append(request)
             return httpx.Response(200, json=self.diff)
@@ -76,7 +78,7 @@ def test_newest_before_failure_same_identity():
 def test_fork_same_branch_name_and_deleted_branch_fallback():
     h = History()
     h.run.update(event="pull_request", head_repository={"id": 9})
-    h.runs = [dict(h.good, event="pull_request"), dict(h.good, event="pull_request", head_branch="main", id=88)]
+    h.runs = [dict(h.good, event="pull_request"), dict(h.good, event="push", head_branch="main", id=88)]
     for branch in ("topic", None):
         h.run["head_branch"] = branch
         result = h.fetch().comparison
@@ -263,3 +265,39 @@ def test_strong_links_only():
     assert not changes.suspects({"files": files}, {"evidence": [{"text": "Error: Cannot find module './local'"}]})
     result = changes.suspects({"files": files}, {"evidence": [{"text": "ModuleNotFoundError: No module named 'foo'"}]})
     assert len(result) == 1 and "requirements.txt" in result[0]
+
+
+@pytest.mark.parametrize("event", ["pull_request", "pull_request_target", "schedule", "workflow_dispatch", "push"])
+@pytest.mark.parametrize("same", [False, True])
+def test_branch_event_priority(event, same):
+    h = History()
+    h.run.update(event=event)
+    h.runs = [dict(h.good, head_branch="main", id=80, created_at="2026-01-02T00:00:00Z")]
+    if same:
+        h.runs.append(dict(h.good, event=event))
+    c = h.fetch().comparison
+    prefer_same = same and not event.startswith("pull_request")
+    assert c["run_id"] == (99 if prefer_same else 80)
+    assert c["event"] == (event if prefer_same else "push")
+    from devops_copilot import changes
+
+    assert ("2 days" if prefer_same else "1 day") in changes.markdown({**c, "suspects": []})
+
+
+@pytest.mark.parametrize("newer", [True, False])
+def test_fork_named_main(newer):
+    h = History()
+    h.run.update(head_branch="main", head_repository={"id": 8}, event="pull_request")
+    h.runs = [
+        dict(h.good, head_branch="main"),
+        dict(
+            h.good,
+            head_branch="main",
+            head_repository={"id": 8},
+            event="pull_request",
+            id=98,
+            created_at="2026-01-02T00:00:00Z" if newer else "2025-01-01T00:00:00Z",
+        ),
+    ]
+    assert h.fetch().comparison["run_id"] == (98 if newer else 99)
+    assert [r.url.params["event"] for r in h.requests if r.url.path.endswith("/runs")] == ["pull_request", "push"]
