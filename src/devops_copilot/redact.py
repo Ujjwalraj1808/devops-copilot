@@ -185,6 +185,11 @@ def _hide_private_keys(text: str, mark: str) -> tuple[str, int]:
     return "".join(out) + text[position:], count
 
 
+SIGNED_QUERY = re.compile(
+    r"""([?&](?:X-Amz-(?:Signature|Credential|Security-Token)|hmac)=)([^&#\s"'<>]+)""", re.IGNORECASE
+)
+
+
 def redact(text: str, yaml: bool = False) -> tuple[str, dict[str, int]]:
     """The text without secrets, and how many of each kind were removed (never the values).
 
@@ -252,6 +257,14 @@ def redact(text: str, yaml: bool = False) -> tuple[str, dict[str, int]]:
     def options(pattern: re.Pattern[str], replace: Callable[[re.Match[str]], str]) -> Callable[[re.Match[str]], str]:
         return lambda m: m[0][: m.start(1) - m.start()] + pattern.sub(replace, m[1])
 
+    def signed(m: re.Match[str]) -> str:
+        if m[2] in {"[REDACTED:signed-url]", "REDACTED-signed-url"}:
+            return m[0]
+        found["signed-url"] += 1
+        return m[1] + mark("signed-url")
+
+    if "?" in text or "&" in text:
+        text = SIGNED_QUERY.sub(signed, text)
     if "PRIVATE KEY" in text:
         text, count = _hide_private_keys(text, mark("private-key"))
         if count:
