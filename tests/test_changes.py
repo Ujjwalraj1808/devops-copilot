@@ -247,3 +247,19 @@ def test_action_and_web():
     assert "--no-compare" in Path("scripts/action.sh").read_text(encoding="utf8")
     assert "contents: read" in Path("action.yml").read_text(encoding="utf8")
     assert "d.comparison" in Path("src/devops_copilot/static/index.html").read_text(encoding="utf8")
+
+
+def test_third_attempt_looks_past_failed_retry():
+    h = History()
+    h.run["run_attempt"] = 3
+    h.prior = dict(h.run, run_attempt=1, conclusion="success")
+    assert h.fetch().comparison["run_url"].endswith("/123/attempts/1")
+
+
+def test_strong_links_only():
+    from devops_copilot import changes
+
+    files = {"dependencies": ["yarn.lock", "requirements.txt"], "Dockerfile": ["Dockerfile"]}
+    assert not changes.suspects({"files": files}, {"evidence": [{"text": "Error: Cannot find module './local'"}]})
+    result = changes.suspects({"files": files}, {"evidence": [{"text": "ModuleNotFoundError: No module named 'foo'"}]})
+    assert len(result) == 1 and "requirements.txt" in result[0]

@@ -12,8 +12,9 @@ BUDGET = 10
 
 def _previous(session: ghlogs._Session, base: str, ref: ghlogs.RunRef, run: dict) -> tuple[dict, bool]:
     attempt = ref.attempt or int(run.get("run_attempt", 1))
-    if attempt > 1:
-        prior = session.json(f"{base}/actions/runs/{ref.run_id}/attempts/{attempt - 1}")
+    # Reserve eight requests for branch lookup, comparison, workflow and runner metadata.
+    for number in range(attempt - 1, max(0, attempt - 3), -1):
+        prior = session.json(f"{base}/actions/runs/{ref.run_id}/attempts/{number}")
         if prior.get("conclusion") == "success":
             return prior, False
     workflow = int(run["workflow_id"])
@@ -194,10 +195,28 @@ def suspects(comparison: dict, result: dict) -> list[str]:
         for path in paths
         if path in locations
     ]
-    if re.search(r"Cannot find (?:module|package)|No module named|ModuleNotFoundError", proof, re.IGNORECASE):
-        reasons.extend(f"Possible: {p} changed and a module is missing." for p in files.get("dependencies", []))
+    # A relative import or a manifest from a different ecosystem is weak evidence.
+    manifests: set[str] = set()
+    if re.search(r"""Cannot find (?:module|package) ['"][@\w-]""", proof):
+        manifests = {"yarn.lock", "package-lock.json", "package.json", "pnpm-lock.yaml", "bun.lock"}
+    elif re.search(r"No module named|ModuleNotFoundError", proof):
+        manifests = {"uv.lock", "pyproject.toml", "Pipfile", "Pipfile.lock", "poetry.lock"}
+        manifests.update(
+            PurePosixPath(p).name
+            for p in files.get("dependencies", [])
+            if PurePosixPath(p).name.startswith("requirements")
+        )
+    reasons.extend(
+        f"Possible: {p} changed and a module is missing."
+        for p in files.get("dependencies", [])
+        if PurePosixPath(p).name in manifests and p not in locations
+    )
     if re.search(r"docker build.*fail|failed to solve:|Dockerfile:\d+", proof, re.IGNORECASE):
-        reasons.extend(f"Possible: {p} changed and the Docker build failed." for p in files.get("Dockerfile", []))
+        reasons.extend(
+            f"Possible: {p} changed and the Docker build failed."
+            for p in files.get("Dockerfile", [])
+            if p not in locations
+        )
     return reasons[:3]
 
 

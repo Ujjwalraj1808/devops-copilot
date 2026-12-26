@@ -107,8 +107,8 @@ uv run devops-copilot analyze .                                                 
 ## What changed since the last success?
 
 Run URLs and the Action compare the same workflow, event and head branch (including fork identity).
-The report names the successful run and labels a default-branch fallback. A re-run checks the preceding
-attempt first. History searches inspect up to 100 successes per branch. A diverged history shows GitHub's
+The report names the successful run and labels a default-branch fallback. A re-run checks up to two preceding
+attempts first. History searches inspect up to 100 successes per branch. A diverged history shows GitHub's
 merge-base comparison, which may omit changes removed by a force push. GitHub lists up to 300 changed files.
 Only a matching successful job with a runner image header can provide an image comparison.
 
