@@ -5,6 +5,7 @@ set -uo pipefail
 
 report="$RUNNER_TEMP/devops-copilot.md"
 args=()
+[[ "${COMPARE:-true}" == "false" ]] && args+=(--no-compare)
 [[ -z "${GEMINI_API_KEY}${GROQ_API_KEY}" ]] && args+=(--no-llm)
 [[ -n "$WORKFLOW_FILE" ]] && args+=(--workflow "$WORKFLOW_FILE")
 target="${LOG_FILE:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT}"

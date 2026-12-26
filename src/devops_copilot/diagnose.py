@@ -87,6 +87,7 @@ class Request:
     step: str | None = None  # known from the GitHub API
     step_started: str | None = None
     step_completed: str | None = None
+    comparison: dict | None = None
 
 
 # --- (b) structure of the log ---
@@ -472,6 +473,16 @@ def _test_failure(lines: list[Line], region: range, index: int) -> tuple[dict[st
 
 def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
     """The whole pipeline. Returns the result that the API, the UI and the CLI show."""
+    from devops_copilot import changes
+
+    result = _diagnose_log(request, retriever, use_llm, stats)
+    if request.comparison is not None:
+        result["comparison"] = {**request.comparison, "suspects": changes.suspects(request.comparison, result)}
+        result["comparison"]["markdown"] = changes.markdown(result["comparison"])
+    return result
+
+
+def _diagnose_log(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
     text, removed = redact.redact(normalize(request.text))
     note, more = redact.redact(request.note)
     workflow = None
@@ -724,6 +735,8 @@ def to_markdown(result: dict) -> str:
         out += [f"**How to verify:** {_no_mentions(result['verify'])}", ""]
     if result["sources"]:
         out += ["**Documentation:** " + ", ".join(f"[{s['title']}]({s['url']})" for s in result["sources"]), ""]
+    if result.get("comparison"):
+        out += [result["comparison"]["markdown"], ""]
     made_by = {"rules": "built-in rules", "llm": "an AI model", "rules+llm": "built-in rules and an AI model"}[
         result["method"]
     ]
@@ -734,7 +747,9 @@ def to_markdown(result: dict) -> str:
 def events(result: dict) -> Iterator[dict]:
     """The same SSE events as every other answer; the done event carries the result card."""
     text = to_markdown(result)
-    yield {"event": "delta", "text": text}
+    # The delta becomes chat history. Keep comparison metadata in the card only.
+    history = to_markdown({k: v for k, v in result.items() if k != "comparison"}) if "comparison" in result else text
+    yield {"event": "delta", "text": history}
     yield {
         "event": "done",
         "sources": result["sources"],
@@ -765,8 +780,8 @@ def split_workflow(message: str) -> tuple[str, str | None]:
     return re.sub(r"^[ \t]*```[^\n`]*$", "", message, flags=re.MULTILINE), workflow
 
 
-def from_url(ref: ghlogs.RunRef, note: str = "") -> Request:
-    fetched = ghlogs.fetch(ref)
+def from_url(ref: ghlogs.RunRef, note: str = "", *, compare: bool = True) -> Request:
+    fetched = ghlogs.fetch(ref) if compare else ghlogs.fetch(ref, compare=False)
     source = {
         "kind": "url",
         "url": fetched.run_url,
@@ -775,7 +790,14 @@ def from_url(ref: ghlogs.RunRef, note: str = "") -> Request:
         "workflow": fetched.workflow_path,
     }
     return Request(
-        fetched.text, fetched.workflow, note, source, fetched.step, fetched.step_started, fetched.step_completed
+        fetched.text,
+        fetched.workflow,
+        note,
+        source,
+        fetched.step,
+        fetched.step_started,
+        fetched.step_completed,
+        fetched.comparison,
     )
 
 

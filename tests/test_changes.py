@@ -1,0 +1,265 @@
+import httpx
+import pytest
+from test_ghlogs import RUN, SHA, GitHub
+
+from devops_copilot import cli, diagnose, ghlogs
+
+OLD = "b" * 40
+
+
+class History(GitHub):
+    def __init__(self):
+        super().__init__()
+        self.run.update(
+            id=123,
+            workflow_id=7,
+            head_branch="topic",
+            event="push",
+            created_at="2026-01-03T00:00:00Z",
+            head_repository={"id": 1},
+        )
+        self.run["repository"].update(default_branch="main", id=1)
+        self.good = dict(self.run, id=99, conclusion="success", head_sha=OLD, created_at="2026-01-01T00:00:00Z")
+        self.runs = [self.good]
+        self.diff = {"status": "ahead", "total_commits": 2, "files": []}
+        self.problem = None
+        self.prior = None
+        self.old_log = ""
+        self.old_yaml = "on: push"
+
+    def __call__(self, request):
+        path = request.url.path
+        if "/workflows/7/runs" in path:
+            self.requests.append(request)
+            if self.problem:
+                return self.problem(request)
+            return httpx.Response(200, json={"workflow_runs": self.runs})
+        if "/compare/" in path:
+            self.requests.append(request)
+            return httpx.Response(200, json=self.diff)
+        if path.endswith("/attempts/1"):
+            self.requests.append(request)
+            return httpx.Response(200, json=self.prior)
+        if path.endswith("/99/jobs"):
+            self.requests.append(request)
+            return httpx.Response(200, json={"jobs": [{"id": 44, "name": "build", "conclusion": "success"}]})
+        if path.endswith("/44/logs"):
+            self.requests.append(request)
+            return httpx.Response(302, headers={"location": "https://logs.blob.core.windows.net/previous"})
+        if path.endswith("/previous"):
+            self.requests.append(request)
+            return httpx.Response(200, text=self.old_log)
+        if request.url.params.get("ref") == OLD:
+            self.requests.append(request)
+            return httpx.Response(200, text=self.old_yaml)
+        return super().__call__(request)
+
+
+def test_newest_before_failure_same_identity():
+    h = History()
+    h.runs.extend(
+        [
+            dict(h.good, **change)
+            for change in (
+                {"id": 100, "created_at": "2026-01-02T00:00:00Z"},
+                {"event": "schedule"},
+                {"workflow_id": 2},
+                {"created_at": "2026-01-04T00:00:00Z"},
+                {"conclusion": "failure"},
+            )
+        ]
+    )
+    assert h.fetch().comparison["run_id"] == 100
+    assert "status=success" in str(h.requests[5].url)
+
+
+def test_fork_same_branch_name_and_deleted_branch_fallback():
+    h = History()
+    h.run.update(event="pull_request", head_repository={"id": 9})
+    h.runs = [dict(h.good, event="pull_request"), dict(h.good, event="pull_request", head_branch="main", id=88)]
+    for branch in ("topic", None):
+        h.run["head_branch"] = branch
+        result = h.fetch().comparison
+        assert result["fallback"] and result["branch"] == "main" and result["run_id"] == 88
+
+
+def test_rerun_prior_attempt():
+    h = History()
+    h.run["run_attempt"] = 2
+    h.prior = dict(h.run, run_attempt=1, conclusion="success")
+    assert h.fetch(RUN + "/attempts/2").comparison["run_url"].endswith("/123/attempts/1")
+
+
+def test_first_run():
+    h = History()
+    h.runs = []
+    assert "No earlier" in h.fetch().comparison["notice"]
+
+
+def test_diff_workflow_and_image():
+    h = History()
+    h.diff["files"] = [
+        {"filename": x} for x in [".github/workflows/ci.yml", "yarn.lock", "docker/Dockerfile", "Makefile", "src/a.py"]
+    ]
+    h.old_yaml = "jobs: {build: {runs-on: ubuntu-22.04, steps: [{uses: actions/checkout@v3}]}}"
+    h.workflow = httpx.Response(200, text=h.old_yaml.replace("22.04", "24.04").replace("v3", "v4"))
+    h.old_log = "##[group]Runner Image\nImage: ubuntu\nVersion: 20250101.1.0\n##[endgroup]"
+    h.stored = httpx.Response(200, text=h.old_log.replace("2025", "2026"))
+    c = h.fetch().comparison
+    assert c["commits"] == 2 and c["compare_url"].endswith(OLD + "..." + SHA)
+    assert set(c["files"]) == {"workflow", "dependencies", "Dockerfile", "build", "other"}
+    assert c["files"]["other"] == ["src/a.py"]
+    assert "ubuntu-22.04 -> ubuntu-24.04" in str(c["workflow_changes"])
+    assert "v3 -> v4" in str(c["workflow_changes"])
+    assert c["runner_image"] == "20250101.1.0 -> 20260101.1.0"
+    assert "authorization" not in h.requests[-1].headers
+    assert len(h.requests) <= 15
+
+
+def test_force_push():
+    h = History()
+    h.diff["status"] = "diverged"
+    assert "diverged" in h.fetch().comparison["notice"]
+
+
+def test_same_sha():
+    h = History()
+    h.good["head_sha"] = SHA
+    c = h.fetch().comparison
+    assert "flaky" in c["notice"] and c["commits"] == 0
+    assert not any("/compare/" in r.url.path for r in h.requests)
+
+
+def test_skip_provisioner():
+    from devops_copilot.changes import _image
+
+    assert (
+        _image("##[group]Runner Image Provisioner\nVersion: 123\n##[endgroup]\n##[group]Runner Image\nVersion: 456")
+        == "456"
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "path"),
+    [
+        ("src/a.py:12: error: bad value", "src/a.py"),
+        ("Error: Cannot find module 'foo'", "yarn.lock"),
+        ("Docker build failed: exit code 1", "Dockerfile"),
+        ("unknown error", None),
+    ],
+)
+def test_possible_only(line, path):
+    files = {
+        "dependencies": ["yarn.lock", "uv.lock", "package.json"],
+        "Dockerfile": ["Dockerfile"],
+        "other": ["src/a.py"],
+    }
+    control = diagnose.diagnose(diagnose.Request(line), cli.NoDocs(), False, {})
+    result = diagnose.diagnose(diagnose.Request(line, comparison={"files": files}), cli.NoDocs(), False, {})
+    possible = result.pop("comparison")["suspects"]
+    assert result == control
+    if path:
+        assert 1 <= len(possible) <= 3 and path in possible[0] and "Possible" in possible[0]
+    else:
+        assert possible == []
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"), [(401, "permission"), (403, "permission"), (404, "404"), (429, "rate limit"), (0, "timed out")]
+)
+def test_optional_failure(code, reason):
+    h = History()
+
+    def fail(req):
+        if not code:
+            raise httpx.ReadTimeout("secret")
+        return httpx.Response(code)
+
+    h.problem = fail
+    fetched = h.fetch()
+    assert "boom" in fetched.text
+    assert reason in fetched.comparison["notice"].lower()
+
+
+def test_untrusted_and_prompt(monkeypatch):
+    from devops_copilot import providers
+
+    h = History()
+    secret = "ghp_" + "x" * 36
+    nasty = "canary/" + secret + "/<img>@team[link](url)\n" + "z" * 400
+    h.run["head_branch"] = h.good["head_branch"] = nasty
+    h.diff.update(files=[{"filename": nasty, "patch": "diff-marker"}], commits=[{"message": "commit-marker"}])
+    c = h.fetch().comparison
+    for value in (c["branch"], c["files"]["other"][0]):
+        assert len(value) <= 160 and "canary" in value
+        assert all(x not in value for x in (secret, "<", "@", "[link]", "\n"))
+    assert "marker" not in str(c)
+    seen = []
+
+    def fake(*args):
+        seen.append(str(args))
+        return iter([])
+
+    monkeypatch.setattr(providers, "stream", fake)
+    result = diagnose.diagnose(diagnose.Request("Error: boom", comparison=c), cli.NoDocs(), True, {})
+    assert seen and "canary" not in str(seen)
+    assert "canary" not in next(diagnose.events(result))["text"]
+
+
+def test_budget_is_hard(monkeypatch):
+    from devops_copilot import changes
+
+    monkeypatch.setattr(changes, "BUDGET", 1)
+    h = History()
+    assert "notice" in h.fetch().comparison and len(h.requests) == 6
+
+
+def test_surfaces(monkeypatch, capsys):
+    import json
+
+    from devops_copilot import mcp_server
+
+    h = History()
+    h.diff["files"] = [{"filename": "yarn.lock"}]
+    original = ghlogs.fetch
+    monkeypatch.setattr(ghlogs, "fetch", lambda ref, **kw: original(ref, httpx.MockTransport(h), **kw))
+    monkeypatch.setattr(cli, "open_docs", cli.NoDocs)
+    monkeypatch.setattr(mcp_server, "docs", cli.NoDocs)
+    args = ["diagnose", RUN, "--no-source", "--no-llm"]
+    cli.main(args + ["--json"])
+    expected = json.loads(capsys.readouterr().out)["comparison"]
+    assert expected["files"]["dependencies"] == ["yarn.lock"]
+    assert mcp_server.diagnose_log(run_url=RUN)["comparison"] == expected
+    result = diagnose.diagnose(diagnose.from_message(RUN), cli.NoDocs(), False, {})
+    done = list(diagnose.events(result))[-1]["diagnosis"]
+    assert done["comparison"] == expected and "yarn.lock" in done["comment"]
+    cli.main(args)
+    assert "What changed" in capsys.readouterr().out
+    h.requests.clear()
+    cli.main(args + ["--no-compare", "--json"])
+    assert "comparison" not in json.loads(capsys.readouterr().out) and len(h.requests) == 5
+    assert "comparison" not in mcp_server.diagnose_log(log="Error: boom")
+
+
+def test_action_and_web():
+    from pathlib import Path
+
+    assert "--no-compare" in Path("scripts/action.sh").read_text(encoding="utf8")
+    assert "contents: read" in Path("action.yml").read_text(encoding="utf8")
+    assert "d.comparison" in Path("src/devops_copilot/static/index.html").read_text(encoding="utf8")
+
+
+def test_third_attempt_looks_past_failed_retry():
+    h = History()
+    h.run["run_attempt"] = 3
+    h.prior = dict(h.run, run_attempt=1, conclusion="success")
+    assert h.fetch().comparison["run_url"].endswith("/123/attempts/1")
+
+
+def test_strong_links_only():
+    from devops_copilot import changes
+
+    files = {"dependencies": ["yarn.lock", "requirements.txt"], "Dockerfile": ["Dockerfile"]}
+    assert not changes.suspects({"files": files}, {"evidence": [{"text": "Error: Cannot find module './local'"}]})
+    result = changes.suspects({"files": files}, {"evidence": [{"text": "ModuleNotFoundError: No module named 'foo'"}]})
+    assert len(result) == 1 and "requirements.txt" in result[0]

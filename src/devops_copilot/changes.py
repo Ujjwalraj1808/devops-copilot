@@ -1,0 +1,266 @@
+"""Optional bounded run comparison. Only the failed repository is queried."""
+
+import re
+from pathlib import PurePosixPath
+from urllib.parse import urlencode
+
+from devops_copilot import ghlogs, redact
+from devops_copilot.workflow_verification import parse_yaml
+
+BUDGET = 10
+
+
+def _previous(session: ghlogs._Session, base: str, ref: ghlogs.RunRef, run: dict) -> tuple[dict, bool]:
+    attempt = ref.attempt or int(run.get("run_attempt", 1))
+    # Reserve eight requests for branch lookup, comparison, workflow and runner metadata.
+    for number in range(attempt - 1, max(0, attempt - 3), -1):
+        prior = session.json(f"{base}/actions/runs/{ref.run_id}/attempts/{number}")
+        if prior.get("conclusion") == "success":
+            return prior, False
+    workflow = int(run["workflow_id"])
+    repo = run["repository"]
+    origin = (run.get("head_repository") or {}).get("id")
+    branch = run.get("head_branch")
+    default = repo.get("default_branch")
+    for fallback in (False, True):
+        if fallback and not default:
+            default = session.json(base)["default_branch"]
+        name = default if fallback else branch
+        identity = repo.get("id") if fallback else origin
+        if not name or not identity or (fallback and name == branch and identity == origin):
+            continue
+        query = urlencode(
+            {
+                "event": run["event"],
+                "branch": name,
+                "status": "success",
+                "created": "<" + run["created_at"],
+                "per_page": 100,
+            }
+        )
+        rows = session.json(f"{base}/actions/workflows/{workflow}/runs?{query}")["workflow_runs"]
+        matches = [
+            r
+            for r in rows
+            if r.get("workflow_id") == workflow
+            and r.get("event") == run["event"]
+            and r.get("conclusion") == "success"
+            and r.get("head_branch") == name
+            and (r.get("head_repository") or {}).get("id") == identity
+            and r["created_at"] < run["created_at"]
+            and r["id"] != ref.run_id
+            and (r.get("updated_at") or r["created_at"]) <= run["created_at"]
+        ]
+        if matches:
+            return max(matches, key=lambda r: (r["created_at"], r["id"])), fallback
+    return {}, False
+
+
+def compare(
+    session: ghlogs._Session, base: str, ref: ghlogs.RunRef, run: dict, job: dict, workflow: str | None, text: str
+) -> dict:
+    previous, fallback = _previous(session, base, ref, run)
+    if not previous:
+        return {"notice": "No earlier successful run found for this workflow and event."}
+    root = f"https://github.com/{ref.owner}/{ref.repo}"
+    rid = int(previous["id"])
+    attempt = int(previous.get("run_attempt", 1))
+    result: dict = {
+        "run_id": rid,
+        "run_url": f"{root}/actions/runs/{rid}/attempts/{attempt}",
+        "branch": _safe(previous["head_branch"]),
+        "fallback": fallback,
+    }
+
+    old, new = previous["head_sha"], run["head_sha"]
+    if not all(re.fullmatch("[a-f0-9]{40}", s) for s in (old, new)):
+        raise ValueError
+    if old == new:
+        result.update(
+            commits=0, notice="No code changed. Runner, dependency, network or flaky test differences are possible."
+        )
+    else:
+        data = session.json(f"{base}/compare/{old}...{new}?per_page=1")
+        result.update(commits=int(data["total_commits"]), compare_url=f"{root}/compare/{old}...{new}", files={})
+        if data["status"] != "ahead":
+            result["notice"] = "Histories diverged or moved backwards. GitHub shows changes from the merge base only."
+        paths = [row["filename"] for row in data["files"]]
+        for path in paths:
+            result["files"].setdefault(_category(path), []).append(_safe(path))
+        if len(paths) >= 300:
+            result["truncated"] = True
+        if workflow and (run.get("path") or "").split("@")[0] in paths:
+            _, before = ghlogs._workflow(session, base, previous)
+            if before:
+                try:
+                    result["workflow_changes"] = _workflow_changes(before, workflow)
+                except (TypeError, AttributeError, ValueError, RecursionError):
+                    result["workflow_notice"] = "Workflow settings could not be compared."
+            else:
+                result["workflow_notice"] = "Previous workflow unavailable."
+    current = _image(text)
+    if current:
+        try:
+            suffix = f"/attempts/{attempt}" if rid == ref.run_id or attempt > 1 else ""
+            jobs = session.json(f"{base}/actions/runs/{rid}{suffix}/jobs?per_page=100")["jobs"]
+            matches = [j for j in jobs if j["name"] == job["name"] and j["conclusion"] == "success"]
+            if len(matches) == 1:
+                image = _image(ghlogs._job_log(session, base, int(matches[0]["id"])))
+                if image and image != current:
+                    result["runner_image"] = f"{image} -> {current}"
+        except ghlogs.LogFetchError as exc:
+            result["image_notice"] = "Runner image: " + failure(exc)
+    return result
+
+
+def _category(path: str) -> str:
+    name = PurePosixPath(path).name
+    if path.startswith(".github/workflows/"):
+        return "workflow"
+    if name.startswith("Dockerfile") or name.endswith(".Dockerfile"):
+        return "Dockerfile"
+    if (
+        name.endswith((".lock", "-lock.json", ".csproj"))
+        or name.startswith("requirements")
+        or name
+        in {
+            "package.json",
+            "pnpm-lock.yaml",
+            "pyproject.toml",
+            "go.mod",
+            "go.sum",
+            "Cargo.toml",
+            "pom.xml",
+            "Pipfile",
+            "Gemfile",
+            "composer.json",
+            "build.gradle",
+            "build.gradle.kts",
+            "gradle.lockfile",
+        }
+    ):
+        return "dependencies"
+    if (
+        name
+        in {"Makefile", "CMakeLists.txt", "tsconfig.json", "setup.cfg", "tox.ini", "build.xml", "gradle.properties"}
+        or ".config." in name
+    ):
+        return "build"
+    return "other"
+
+
+def _settings(text: str) -> dict[str, str]:
+    if re.search(r"(?:^|\s)[*&]\S", text):
+        raise ValueError
+    jobs = parse_yaml(text).get("jobs", {})
+    values = {}
+    for name, job in jobs.items():
+        if "runs-on" in job:
+            values[f"{name} runs-on"] = str(job["runs-on"])
+        for step in [job, *job.get("steps", [])]:
+            action, sep, version = step.get("uses", "").partition("@")
+            if sep:
+                key = f"{name} {action}"
+                values[key] = values.get(key, "") + (", " if key in values else "") + version
+    return values
+
+
+def _workflow_changes(before: str, after: str) -> list[str]:
+    old, new = _settings(before), _settings(after)
+    return [f"{_safe(k)}: {_safe(old[k])} -> {_safe(v)}" for k, v in new.items() if k in old and v != old[k]][:20]
+
+
+def _image(text: str) -> str | None:
+    group = re.search(r"##\[group\]Runner Image[ \t]*\r?$", text[:16000], re.MULTILINE)
+    if not group:
+        return None
+    header = text[group.end() : group.end() + 1000].split("##[endgroup]", 1)[0]
+    match = re.search(r"\bVersion:\s*([\d.]{1,40})", header)
+    return match[1] if match else None
+
+
+def suspects(comparison: dict, result: dict) -> list[str]:
+    """Use only cited diagnostic lines, never upgrade the diagnosis."""
+    files = comparison.get("files", {})
+    proof = "\n".join(e["text"] for e in result["evidence"])
+    if result.get("first_error"):
+        proof += "\n" + result["first_error"]["text"]
+    locations = set(re.findall(r"(?<![\w./-])(?:\./)?([\w./-]+):\d+\b", proof))
+    error = result.get("error") or {}
+    if error.get("file") and error.get("line"):
+        locations.add(error["file"])
+    reasons = [
+        f"Possible: {path} changed and the error points there."
+        for paths in files.values()
+        for path in paths
+        if path in locations
+    ]
+    # A relative import or a manifest from a different ecosystem is weak evidence.
+    manifests: set[str] = set()
+    if re.search(r"""Cannot find (?:module|package) ['"][@\w-]""", proof):
+        manifests = {"yarn.lock", "package-lock.json", "package.json", "pnpm-lock.yaml", "bun.lock"}
+    elif re.search(r"No module named|ModuleNotFoundError", proof):
+        manifests = {"uv.lock", "pyproject.toml", "Pipfile", "Pipfile.lock", "poetry.lock"}
+        manifests.update(
+            PurePosixPath(p).name
+            for p in files.get("dependencies", [])
+            if PurePosixPath(p).name.startswith("requirements")
+        )
+    reasons.extend(
+        f"Possible: {p} changed and a module is missing."
+        for p in files.get("dependencies", [])
+        if PurePosixPath(p).name in manifests and p not in locations
+    )
+    if re.search(r"docker build.*fail|failed to solve:|Dockerfile:\d+", proof, re.IGNORECASE):
+        reasons.extend(
+            f"Possible: {p} changed and the Docker build failed."
+            for p in files.get("Dockerfile", [])
+            if p not in locations
+        )
+    return reasons[:3]
+
+
+def failure(exc: ghlogs.LogFetchError) -> str:
+    reason = {
+        404: "run or commit missing or private (404)",
+        429: "rate limit reached",
+        504: "request timed out",
+        413: "response too large",
+        403: "insufficient permission",
+    }.get(exc.status, "GitHub request failed")
+    if "HTTP 429" in str(exc):
+        reason = "rate limit reached"
+    elif "HTTP 403" in str(exc) or "rejected" in str(exc):
+        reason = "insufficient permission"
+    return f"Comparison unavailable ({reason})."
+
+
+def _safe(value: str) -> str:
+    if len(value) > 4096:
+        return "(oversized value omitted)"
+    clean = redact.redact(value)[0]
+    display = "".join(c if c.isprintable() else " " for c in clean)
+    return re.sub(r"[^\w ./+:=-]", "·", display)[:160]
+
+
+def markdown(data: dict) -> str:
+    lines = ["### What changed", ""]
+    if "run_id" in data:
+        label = "default branch fallback" if data["fallback"] else "same branch"
+        lines.append(f"Compared with [run {data['run_id']}]({data['run_url']}) on `{data['branch']}` ({label}).")
+        if data.get("compare_url"):
+            lines.append(f"[Compare {data['commits']} commits]({data['compare_url']})")
+    for field in ("notice", "workflow_notice", "image_notice"):
+        if field in data:
+            lines.extend(["", data[field]])
+    for category in ("workflow", "dependencies", "Dockerfile", "build", "other"):
+        names = data.get("files", {}).get(category, [])
+        if names:
+            lines.append(f"- {category}: " + ", ".join(f"`{name}`" for name in names))
+    if data.get("truncated"):
+        lines.append("- GitHub may have truncated the file list at 300.")
+    lines.extend(f"- `{change}`" for change in data.get("workflow_changes", []))
+    if data.get("runner_image"):
+        lines.append(f"- Runner image: `{data['runner_image']}`")
+    lines.extend(f"- `{reason}`" for reason in data["suspects"])
+    return "\n".join(lines)
