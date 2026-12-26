@@ -215,6 +215,56 @@ def _without_recovered_dns(lines: list[Line], region: range, exit_code: int | No
     return candidates
 
 
+TEST_END = re.compile(
+    r"^(?:Tests:\s+[1-9]\d* failed|(?:=+\s*)?[1-9]\d* failed\b|FAILED \S+::|--- FAIL:|test .+ \.\.\. FAILED)"
+)
+LINT_END = re.compile(r"^(?:\u2716\s*)?\d+ problems?\s+\([1-9]\d* errors?\b|^Found [1-9]\d* errors?\.$")
+TEST_DETAIL = re.compile(r"^(?:FAIL\s+\S|[\u2715\u2717\u00d7\u25cf]\s|E\s{2,}|WARNING: DATA RACE)")
+TEST_PASS = re.compile(r"^(?:--- PASS:|[\u2713\u2714]\s|test .+ \.\.\. ok\b)")
+
+
+def _scope_summary(lines: list[Line], region: range) -> range:
+    """Limit matching to the final tool's output, leaving the original excerpt intact."""
+    start = region.start
+    detail: int | None = None
+    lint: int | None = None
+    ts: int | None = None
+    go_test: tuple[str, int] | None = None
+    captured = False
+    for i in region:
+        text = lines[i].text[:400].strip()
+        if TEST_END.match(text):
+            if go_test and text.startswith("--- FAIL: ") and text.split()[2:3] == [go_test[0]]:
+                detail = go_test[1]
+            start = detail if detail is not None else i
+            detail = start
+            captured = False
+        elif LINT_END.match(text):
+            # TypeScript also prints "Found N errors." after compiler diagnostics.
+            evidence = ts if text.startswith("Found ") and lint is None else lint
+            start = evidence if evidence is not None else i
+            detail = lint = ts = None
+        elif re.match(r"^-*\s*Captured (?:log|stdout|stderr)\b", text):
+            captured = True
+        elif text.startswith(("___", "===")):
+            captured = False
+            if text.startswith("=== RUN "):
+                go_test = (text.split()[-1], i)
+        elif captured:
+            lines[i] = replace(lines[i], text="")
+        elif TEST_PASS.match(text):
+            detail = go_test = None
+            lint = ts = None
+        elif TEST_DETAIL.match(text) and detail is None:
+            detail = i
+        elif re.search(r"\berror TS\d+:", text):
+            if ts is None:
+                ts = i
+        elif re.search(r"(?:^|:)\d+:\d+:?\s+(?:error\b|[A-Z]+\d+\b)", text) and lint is None:
+            lint = i
+    return range(start, region.stop)
+
+
 def _first_error(lines: list[Line], region: range) -> int | None:
     """The first line that states an error. The echoed command and warnings are skipped, and the bare "exit code 1"
     line only counts when nothing else explains the failure."""
@@ -438,6 +488,7 @@ def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, st
         # With no runner marker, only consider the final run block for generic errors.
         start = next((i for i in reversed(region) if lines[i].text.startswith("##[group]Run ")), region.start)
         region = range(start, region.stop)
+    region = _scope_summary(candidates, region)
     error_parser.mask_retries(candidates, region)
     parsed = error_parser.find(candidates, region)
     first = _first_error(candidates, region)

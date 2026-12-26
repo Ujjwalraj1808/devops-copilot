@@ -333,7 +333,11 @@ def find(lines: list["Line"], region: range) -> tuple[int, Diagnostic] | None:
         elif re.match(r"Found \d+ errors?", text):
             summary = "ts"
         elif OTHER_FAILURE.match(text) and not text.startswith("ERROR:"):
-            discard()
+            # A generic exception inside the failed test can carry an exact rule code.
+            if text.startswith(("FAILED ", "--- FAIL:")) and all(e.classification == "symptom" for _, e in pending):
+                pending.clear()
+            else:
+                discard()
             summary = ""
             continue
         elif error := _tool_error(
