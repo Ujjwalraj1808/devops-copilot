@@ -87,6 +87,7 @@ class Request:
     step: str | None = None  # known from the GitHub API
     step_started: str | None = None
     step_completed: str | None = None
+    comparison: dict | None = None
 
 
 # --- (b) structure of the log ---
@@ -472,6 +473,15 @@ def _test_failure(lines: list[Line], region: range, index: int) -> tuple[dict[st
 
 def diagnose(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
     """The whole pipeline. Returns the result that the API, the UI and the CLI show."""
+    from devops_copilot import changes
+
+    result = _diagnose_log(request, retriever, use_llm, stats)
+    if request.comparison is not None:
+        result["comparison"] = {**request.comparison, "suspects": changes.suspects(request.comparison, result)}
+    return result
+
+
+def _diagnose_log(request: Request, retriever: retrieval.Retriever, use_llm: bool, stats: dict) -> dict:
     text, removed = redact.redact(normalize(request.text))
     note, more = redact.redact(request.note)
     workflow = None

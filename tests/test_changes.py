@@ -1,5 +1,8 @@
 import httpx
+import pytest
 from test_ghlogs import RUN, SHA, GitHub
+
+from devops_copilot import cli, diagnose
 
 OLD = "b" * 40
 
@@ -134,3 +137,28 @@ def test_skip_provisioner():
         _image("##[group]Runner Image Provisioner\nVersion: 123\n##[endgroup]\n##[group]Runner Image\nVersion: 456")
         == "456"
     )
+
+
+@pytest.mark.parametrize(
+    ("line", "path"),
+    [
+        ("src/a.py:12: error: bad value", "src/a.py"),
+        ("Error: Cannot find module 'foo'", "yarn.lock"),
+        ("Docker build failed: exit code 1", "Dockerfile"),
+        ("unknown error", None),
+    ],
+)
+def test_possible_only(line, path):
+    files = {
+        "dependencies": ["yarn.lock", "uv.lock", "package.json"],
+        "Dockerfile": ["Dockerfile"],
+        "other": ["src/a.py"],
+    }
+    control = diagnose.diagnose(diagnose.Request(line), cli.NoDocs(), False, {})
+    result = diagnose.diagnose(diagnose.Request(line, comparison={"files": files}), cli.NoDocs(), False, {})
+    possible = result.pop("comparison")["suspects"]
+    assert result == control
+    if path:
+        assert 1 <= len(possible) <= 3 and path in possible[0] and "Possible" in possible[0]
+    else:
+        assert possible == []

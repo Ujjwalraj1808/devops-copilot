@@ -168,3 +168,26 @@ def _image(text: str) -> str | None:
     header = text[group.end() : group.end() + 1000].split("##[endgroup]", 1)[0]
     match = re.search(r"\bVersion:\s*([\d.]{1,40})", header)
     return match[1] if match else None
+
+
+def suspects(comparison: dict, result: dict) -> list[str]:
+    """Use only cited diagnostic lines, never upgrade the diagnosis."""
+    files = comparison.get("files", {})
+    proof = "\n".join(e["text"] for e in result["evidence"])
+    if result.get("first_error"):
+        proof += "\n" + result["first_error"]["text"]
+    locations = set(re.findall(r"(?<![\w./-])(?:\./)?([\w./-]+):\d+\b", proof))
+    error = result.get("error") or {}
+    if error.get("file") and error.get("line"):
+        locations.add(error["file"])
+    reasons = [
+        f"Possible: {path} changed and the error points there."
+        for paths in files.values()
+        for path in paths
+        if path in locations
+    ]
+    if re.search(r"Cannot find (?:module|package)|No module named|ModuleNotFoundError", proof, re.IGNORECASE):
+        reasons.extend(f"Possible: {p} changed and a module is missing." for p in files.get("dependencies", []))
+    if re.search(r"docker build.*fail|failed to solve:|Dockerfile:\d+", proof, re.IGNORECASE):
+        reasons.extend(f"Possible: {p} changed and the Docker build failed." for p in files.get("Dockerfile", []))
+    return reasons[:3]
