@@ -1,8 +1,11 @@
 """Optional bounded run comparison. Only the failed repository is queried."""
 
+import re
+from pathlib import PurePosixPath
 from urllib.parse import urlencode
 
 from devops_copilot import ghlogs
+from devops_copilot.workflow_verification import parse_yaml
 
 BUDGET = 10
 
@@ -61,9 +64,107 @@ def compare(
     root = f"https://github.com/{ref.owner}/{ref.repo}"
     rid = int(previous["id"])
     attempt = int(previous.get("run_attempt", 1))
-    return {
+    result: dict = {
         "run_id": rid,
         "run_url": f"{root}/actions/runs/{rid}/attempts/{attempt}",
         "branch": previous["head_branch"],
         "fallback": fallback,
     }
+
+    old, new = previous["head_sha"], run["head_sha"]
+    if not all(re.fullmatch("[a-f0-9]{40}", s) for s in (old, new)):
+        raise ValueError
+    if old == new:
+        result.update(
+            commits=0, notice="No code changed. Runner, dependency, network or flaky test differences are possible."
+        )
+    else:
+        data = session.json(f"{base}/compare/{old}...{new}?per_page=1")
+        result.update(commits=int(data["total_commits"]), compare_url=f"{root}/compare/{old}...{new}", files={})
+        if data["status"] != "ahead":
+            result["notice"] = "Histories diverged or moved backwards. GitHub shows changes from the merge base only."
+        paths = [row["filename"] for row in data["files"]]
+        for path in paths:
+            result["files"].setdefault(_category(path), []).append(path)
+        if len(paths) >= 300:
+            result["truncated"] = True
+        if workflow and (run.get("path") or "").split("@")[0] in paths:
+            _, before = ghlogs._workflow(session, base, previous)
+            if before:
+                result["workflow_changes"] = _workflow_changes(before, workflow)
+            else:
+                result["workflow_notice"] = "Previous workflow unavailable."
+    current = _image(text)
+    if current:
+        suffix = f"/attempts/{attempt}" if rid == ref.run_id or attempt > 1 else ""
+        jobs = session.json(f"{base}/actions/runs/{rid}{suffix}/jobs?per_page=100")["jobs"]
+        matches = [j for j in jobs if j["name"] == job["name"] and j["conclusion"] == "success"]
+        if len(matches) == 1:
+            image = _image(ghlogs._job_log(session, base, int(matches[0]["id"])))
+            if image and image != current:
+                result["runner_image"] = f"{image} -> {current}"
+    return result
+
+
+def _category(path: str) -> str:
+    name = PurePosixPath(path).name
+    if path.startswith(".github/workflows/"):
+        return "workflow"
+    if name.startswith("Dockerfile") or name.endswith(".Dockerfile"):
+        return "Dockerfile"
+    if (
+        name.endswith((".lock", "-lock.json", ".csproj"))
+        or name.startswith("requirements")
+        or name
+        in {
+            "package.json",
+            "pnpm-lock.yaml",
+            "pyproject.toml",
+            "go.mod",
+            "go.sum",
+            "Cargo.toml",
+            "pom.xml",
+            "Pipfile",
+            "Gemfile",
+            "composer.json",
+            "build.gradle",
+            "build.gradle.kts",
+            "gradle.lockfile",
+        }
+    ):
+        return "dependencies"
+    if (
+        name
+        in {"Makefile", "CMakeLists.txt", "tsconfig.json", "setup.cfg", "tox.ini", "build.xml", "gradle.properties"}
+        or ".config." in name
+    ):
+        return "build"
+    return "other"
+
+
+def _settings(text: str) -> dict[str, str]:
+    jobs = parse_yaml(text).get("jobs", {})
+    values = {}
+    for name, job in jobs.items():
+        if "runs-on" in job:
+            values[f"{name} runs-on"] = str(job["runs-on"])
+        for step in [job, *job.get("steps", [])]:
+            action, sep, version = step.get("uses", "").partition("@")
+            if sep:
+                key = f"{name} {action}"
+                values[key] = values.get(key, "") + (", " if key in values else "") + version
+    return values
+
+
+def _workflow_changes(before: str, after: str) -> list[str]:
+    old, new = _settings(before), _settings(after)
+    return [f"{k}: {old[k]} -> {v}" for k, v in new.items() if k in old and v != old[k]][:20]
+
+
+def _image(text: str) -> str | None:
+    group = re.search(r"##\[group\]Runner Image[ \t]*\r?$", text[:16000], re.MULTILINE)
+    if not group:
+        return None
+    header = text[group.end() : group.end() + 1000].split("##[endgroup]", 1)[0]
+    match = re.search(r"\bVersion:\s*([\d.]{1,40})", header)
+    return match[1] if match else None

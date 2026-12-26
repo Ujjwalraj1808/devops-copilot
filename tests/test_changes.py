@@ -1,5 +1,5 @@
 import httpx
-from test_ghlogs import RUN, GitHub
+from test_ghlogs import RUN, SHA, GitHub
 
 OLD = "b" * 40
 
@@ -91,3 +91,46 @@ def test_first_run():
     h = History()
     h.runs = []
     assert "No earlier" in h.fetch().comparison["notice"]
+
+
+def test_diff_workflow_and_image():
+    h = History()
+    h.diff["files"] = [
+        {"filename": x} for x in [".github/workflows/ci.yml", "yarn.lock", "docker/Dockerfile", "Makefile", "src/a.py"]
+    ]
+    h.old_yaml = "jobs: {build: {runs-on: ubuntu-22.04, steps: [{uses: actions/checkout@v3}]}}"
+    h.workflow = httpx.Response(200, text=h.old_yaml.replace("22.04", "24.04").replace("v3", "v4"))
+    h.old_log = "##[group]Runner Image\nImage: ubuntu\nVersion: 20250101.1.0\n##[endgroup]"
+    h.stored = httpx.Response(200, text=h.old_log.replace("2025", "2026"))
+    c = h.fetch().comparison
+    assert c["commits"] == 2 and c["compare_url"].endswith(OLD + "..." + SHA)
+    assert set(c["files"]) == {"workflow", "dependencies", "Dockerfile", "build", "other"}
+    assert c["files"]["other"] == ["src/a.py"]
+    assert "ubuntu-22.04 -> ubuntu-24.04" in str(c["workflow_changes"])
+    assert "v3 -> v4" in str(c["workflow_changes"])
+    assert c["runner_image"] == "20250101.1.0 -> 20260101.1.0"
+    assert "authorization" not in h.requests[-1].headers
+    assert len(h.requests) <= 15
+
+
+def test_force_push():
+    h = History()
+    h.diff["status"] = "diverged"
+    assert "diverged" in h.fetch().comparison["notice"]
+
+
+def test_same_sha():
+    h = History()
+    h.good["head_sha"] = SHA
+    c = h.fetch().comparison
+    assert "flaky" in c["notice"] and c["commits"] == 0
+    assert not any("/compare/" in r.url.path for r in h.requests)
+
+
+def test_skip_provisioner():
+    from devops_copilot.changes import _image
+
+    assert (
+        _image("##[group]Runner Image Provisioner\nVersion: 123\n##[endgroup]\n##[group]Runner Image\nVersion: 456")
+        == "456"
+    )
