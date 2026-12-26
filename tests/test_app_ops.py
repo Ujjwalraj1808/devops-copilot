@@ -130,3 +130,25 @@ def test_ready_is_503_when_the_database_is_broken(client, monkeypatch):
 def test_page_tells_the_user_when_the_index_is_missing(client):
     page = client.get("/").text
     assert "Docs index not built" in page and 'fetch("/ready")' in page
+
+
+def test_retention_while_running(monkeypatch):
+    import time
+    from threading import Event
+
+    from devops_copilot import files
+
+    monkeypatch.setattr(app_module.retrieval, "Retriever", lambda *a: FakeRetriever(CHUNKS))
+    monkeypatch.setattr(app_module, "PURGE_INTERVAL_SECONDS", 0.05, raising=False)
+    with TestClient(app_module.app) as running:
+        owner = app_module.app.state.store.scoped("owner")
+        owner.add_turn("recent", "q", "a", {}, time.time())
+        owner.add_turn("old", "q", "a", {}, 1.0)
+        owner.add_file("old", files.extract("x.txt", b"test"), 1.0)
+        deadline = time.monotonic() + 3
+        while owner.get_conversation("old") and time.monotonic() < deadline:
+            Event().wait(0.02)
+        assert owner.get_conversation("old") is None
+        assert owner.count_files("old") == 0
+        assert owner.get_conversation("recent")
+        assert running.get("/health").status_code == 200

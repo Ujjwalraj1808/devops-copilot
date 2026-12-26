@@ -223,7 +223,7 @@ def _image(text: str) -> str | None:
 
 _WORKSPACE = re.compile(r"^(?:/(?:home|Users)/runner/work|[A-Za-z]:/a|/__w)/([^/]+)/\1/", re.IGNORECASE)
 _LOCATION = re.compile(
-    r"""File\s+["']([^"']+)["'],\s*line\s+\d+|(?<![\w./\\-])((?:[A-Za-z]:)?[\w./\\-]+):(?:\d+\b|\[\d+,\d+\])"""
+    r"""File\s+["']([^"']+)["'],\s*line\s+\d+|(?<![\w./\\-])((?:[A-Za-z]:)?[\w./\\-]+)(?::(?:\d+\b|\[\d+,\d+\])|\(\d+,\d+\):\s*error (?:TS|CS)\d+)"""
 )
 _VENDOR = {".venv", "site-packages", "node_modules"}
 

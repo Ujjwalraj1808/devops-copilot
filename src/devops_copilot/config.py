@@ -76,7 +76,7 @@ CHARS_PER_TOKEN = 4  # token count is approximated as len(text) / 4
 
 # --- General assistant: conversations, attachments ---
 ASSISTANT_DB = Path(os.environ.get("ASSISTANT_DB") or DATA_DIR / "assistant.db")  # SQLite: conversations, files
-CONVERSATION_RETENTION_DAYS = 30  # older conversations are purged at startup
+CONVERSATION_RETENTION_DAYS = 30  # older conversations are purged at startup and hourly
 HISTORY_MESSAGES = 12  # most recent messages sent to the model as context
 HISTORY_CHAR_BUDGET = 24_000  # oldest messages are dropped first when the context exceeds this
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # per attached file

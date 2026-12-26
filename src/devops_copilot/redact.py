@@ -219,6 +219,8 @@ def redact(text: str, yaml: bool = False) -> tuple[str, dict[str, int]]:
         return f"{scheme}{user}:{hide(password, 'url-password')}@"
 
     def header(m: re.Match[str]) -> str:
+        if m[1].lower() == "cookie" and m[2].strip() == ":" and not m[3] and m[4].strip().lower() == "disabled":
+            return m[0]
         first, *more = m[4].split() or [""]
         words = _is_harmless(first) and not any(c.isdigit() or c == "=" for word in more for c in word)
         if len(m[4]) < 4 or words:  # "authorization: required for this call" is a message
@@ -232,7 +234,18 @@ def redact(text: str, yaml: bool = False) -> tuple[str, dict[str, int]]:
     def named(m: re.Match[str]) -> str:
         name, separator, value = m.groups()
         quoted = value[0] in "\"'"
-        if value.lstrip("\"'").startswith("-----BEGIN") or (len(value) < 4 and not quoted):
+        if separator.strip() == ":":
+            if (
+                name.lower() == "token"
+                and re.search(r"\bunexpected\s+$", m.string[max(0, m.start() - 24) : m.start()], re.IGNORECASE)
+                and re.fullmatch(r"[A-Za-z]|punc|identifier|operator|keyword", value)
+            ):
+                return m[0]
+            if name.lower() == "tokenizer" and re.fullmatch(
+                r"(?:bert|roberta|distilbert)-(?:base|large)(?:-(?:un)?cased)?", value
+            ):
+                return m[0]
+        if value.lstrip("\"'").startswith("-----BEGIN") or (len(value) < 4 and not quoted and name.lower() != "token"):
             return m[0]
         if quoted and value[-1] != value[0]:  # no closing quote: a cut-off line
             return m[0] if len(value) < 5 else name + separator + value[0] + hide(value[1:], "named-secret", name)

@@ -1,6 +1,6 @@
 # Upgrade progress: CI failure doctor
 
-Branch `upgrade/failure-doctor`. Read this first in a new session.
+Historical notes for `upgrade/failure-doctor`, through 2026-12-23. See the [README](README.md) for the current setup and results.
 
 ## Done
 ### Phase 1: fix what is broken
@@ -15,13 +15,12 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
 7. `<you>`, stale facts and AWS claims fixed; `/ready`; index note in the UI.
 
 ### Phase 2: CI failure doctor
-`redact.py`, `ghlogs.py`, `known_failures.yaml` (34 entries, each with a fixture log), `diagnose.py`, `POST /diagnose`, the
+`redact.py`, `ghlogs.py`, `known_failures.yaml`, `diagnose.py`, `POST /diagnose`, the
 "Diagnose failure" UI mode. Checked live with Gemini and Groq on synthetic logs.
 
 ### Phase 3: workflow security
 - zizmor 1.33.1 beside actionlint; findings grouped as errors, security and waste; duplicates removed; missing tools shown.
-- WorkflowTrim S3 false positive for `astral-sh/setup-uv` with `enable-cache` fixed; upstream patch in
-  `dist/workflowtrim-setup-uv-cache.patch` (against upstream commit `6bfac19`).
+- WorkflowTrim S3 false positive for `astral-sh/setup-uv` with `enable-cache` fixed.
 - LLM patches are labelled "AI suggestion" and checked by all tools. This repo: actions pinned, Dependabot, zizmor in CI.
 
 ### Phase 4: CLI, GitHub Action, MCP server
@@ -41,17 +40,14 @@ Branch `upgrade/failure-doctor`. Read this first in a new session.
 - Release `docs-index-2026-12-15` is published; `index_bundle download` restored 2,219 of 2,219 chunks from it.
 - `refresh-docs.yml` succeeded on GitHub: https://github.com/Ujjwalraj1808/devops-copilot/actions/runs/51237549824
 
-## Next
+## Ideas recorded at the time
 - Nothing open in the plan. Ideas from the results: hybrid search ranks slightly worse than vector search alone, and 8 of 50
   answerable docs questions were refused by Flash-Lite.
 
-## Not verified
+## Unverified at the time
 - The monitoring profile (Prometheus, Grafana) was never started; `docker compose config` accepts it. The Docker image itself
   passed its build, `/health` smoke test and Trivy scan in CI (PR 3), but zizmor was not run inside it.
 - PR comments of the GitHub Action. The rest of it was tested on 2026-12-23 on a job that failed on purpose (rules only,
   temporary branch, since deleted): https://github.com/Ujjwalraj1808/devops-copilot/actions/runs/51225260367
 - Fetching logs from a run URL with a personal `GITHUB_TOKEN`. The same code worked with the token of an Actions job.
 - The full step logs of the two failed runs need a GitHub login; only their exit code was read.
-
-## For the maintainer
-- Apply the WorkflowTrim patch upstream: `git apply workflowtrim-setup-uv-cache.patch`.
