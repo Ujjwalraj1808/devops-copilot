@@ -346,7 +346,8 @@ def markdown(data: dict) -> str:
             f"Compared with [run {data['run_id']}]({data['run_url']}) on `{data['branch']}` ({data['event']}, {label}, {_age(data['age_seconds'])} earlier)."
         )
         if data.get("compare_url"):
-            lines.append(f"[Compare {data['commits']} commits]({data['compare_url']})")
+            unit = "commit" if data["commits"] == 1 else "commits"
+            lines.append(f"[Compare {data['commits']} {unit}]({data['compare_url']})")
     for field in ("notice", "workflow_notice", "image_notice"):
         if field in data:
             lines.extend(["", data[field]])
