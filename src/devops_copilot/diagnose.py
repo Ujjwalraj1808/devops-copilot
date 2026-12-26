@@ -488,6 +488,40 @@ _BLOCK_EDGE = re.compile(
 )
 
 
+def _runner_paths(lines: list[Line], region: range) -> dict[int, dict]:
+    """Recognize tool-specific locations even when the final summary has no path."""
+    found: dict[int, dict] = {}
+    pending: dict[int, dict] = {}
+    go = ""
+    jest = False
+    for i in region:
+        row = lines[i]
+        text = row.text[:MAX_EXCERPT_LINE].strip()
+        if TEST_PASS.match(text) or text.startswith(("PASS ", "PASSED ", "Captured ", "---- Captured", "##[group]")):
+            pending.clear()
+            jest = False
+            go = ""
+        elif text.startswith("=== RUN "):
+            go = text.split()[-1]
+            pending.clear()
+        elif text.startswith("--- FAIL:"):
+            if go and text.split()[2:3] == [go]:
+                found.update(pending)
+            pending.clear()
+            go = ""
+        elif go and re.match(r"[\w./\\-]+\.go:\d+:", text):
+            pending[row.n] = {"text": text, "line": row.n}
+        elif text.startswith(("FAIL ", "✕ ", "✗ ", "● ")):
+            jest = True
+        elif jest and re.match(r"at .+ \(.+:\d+:\d+\)$", text):
+            found[row.n] = {"text": text, "line": row.n}
+        elif text.startswith("would reformat "):
+            found[row.n] = {"path": text.removeprefix("would reformat "), "text": text, "line": row.n}
+        if len(found) >= MAX_EVIDENCE:
+            break
+    return found
+
+
 def _nearby(lines: list[Line], bounds: range, centers: list[int]) -> list[dict]:
     """Check at most four adjacent lines on either side for source frames."""
     found = {}
@@ -631,6 +665,7 @@ def _diagnose_log(
                 result["first_error"] = shown_line(index)
     if nearby is not None:
         nearby.extend(_nearby(candidates, bounds, centers or ([bounds.start] if len(bounds) == 1 else [])))
+        nearby.extend(_runner_paths(candidates, region).values())
     if not centers:  # nothing that looks like an error: do not spend an LLM call on guessing
         result["fix"] = "Paste the whole log of the failed step, including the lines before the final error."
         result["excerpt"] = [shown_line(i) for i in _excerpt(lines, [], region)][-40:]

@@ -487,3 +487,40 @@ def test_go_failure_with_detail():
 
 def test_captured_compiler_frame_is_not_evidence():
     assert not links("E   SyntaxError: invalid syntax\n--- Captured stdout call ---\n --> src/x.rs:3:12", ["src/x.rs"])
+
+
+@pytest.mark.parametrize(
+    ("text", "path", "number"),
+    [
+        ("src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.", "src/a.ts", 1),
+        ("src/A.cs(3,5): error CS0103: The name 'x' does not exist", "src/A.cs", 1),
+        (
+            "would reformat /home/runner/work/app/app/src/a.py\nOh no! 💥 💔 💥\n1 file would be reformatted.",
+            "src/a.py",
+            1,
+        ),
+        (
+            "FAIL src/sum.test.js\n  ✕ adds\n  ● adds\n    Expected: 3\n    Received: 4\n    at Object.<anonymous> (src/sum.test.js:5:10)\nTests: 1 failed, 1 total",
+            "src/sum.test.js",
+            6,
+        ),
+        ("=== RUN   TestSum\n    sum_test.go:9: got 3 want 4\n--- FAIL: TestSum (0.01s)\nFAIL", "pkg/sum_test.go", 2),
+    ],
+)
+def test_more_locations(text, path, number):
+    assert f"{path} changed and log line {number}" in links(text, [path])[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "paths"),
+    [
+        ("=== RUN   TestSum\n sum_test.go:9: got 3 want 4\n--- PASS: TestSum\n--- FAIL: TestOther", ["sum_test.go"]),
+        ("FAIL foo\n at Object.<anonymous> (src/x.js:5:10)\n✓ handled\n✕ unrelated\nTests: 1 failed", ["src/x.js"]),
+        ("E   assert 1 == 2\nCaptured log call\nwould reformat src/a.py\nFAILED tests/a.py::test", ["src/a.py"]),
+        ("src/a.ts(3,5): error TS2322: mismatch", ["a/src/a.ts", "b/src/a.ts"]),
+        ("node_modules/src/a.ts(3,5): error TS2322: mismatch", ["src/a.ts"]),
+        ("PASS foo\n at Object.<anonymous> (src/x.js:5:10)\nFAIL other\nTests: 1 failed", ["src/x.js"]),
+    ],
+)
+def test_more_location_guards(text, paths):
+    assert not links(text, paths)
