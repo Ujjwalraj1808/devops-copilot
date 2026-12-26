@@ -524,3 +524,12 @@ def test_more_locations(text, path, number):
 )
 def test_more_location_guards(text, paths):
     assert not links(text, paths)
+
+
+@pytest.mark.parametrize("count,label", [(1, "1 commit"), (2, "2 commits")])
+def test_commit_count_is_singular_or_plural(count, label):
+    from devops_copilot import changes
+
+    data = {"run_id": 1, "run_url": "u", "branch": "b", "event": "push", "fallback": False, "age_seconds": 60}
+    text = changes.markdown({**data, "commits": count, "compare_url": "https://x", "suspects": []})
+    assert f"[Compare {label}](https://x)" in text
