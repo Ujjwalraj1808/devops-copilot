@@ -112,7 +112,7 @@ def compare(
             _, before = ghlogs._workflow(session, base, previous)
             if before:
                 try:
-                    result["workflow_changes"] = _workflow_changes(before, workflow)
+                    result["workflow_changes"], result["failed_settings"] = _workflow_changes(before, workflow, job)
                 except (TypeError, AttributeError, ValueError, RecursionError):
                     result["workflow_notice"] = "Workflow settings could not be compared."
             else:
@@ -149,6 +149,9 @@ def _category(path: str) -> str:
             "go.mod",
             "go.sum",
             "Cargo.toml",
+            "rust-toolchain",
+            "rust-toolchain.toml",
+            "npm-shrinkwrap.json",
             "pom.xml",
             "Pipfile",
             "Gemfile",
@@ -168,12 +171,21 @@ def _category(path: str) -> str:
     return "other"
 
 
-def _settings(text: str) -> dict[str, str]:
+def _settings(text: str, failed: dict) -> tuple[dict[str, str], set[str]]:
     if re.search(r"(?:^|\s)[*&]\S", text):
         raise ValueError
     jobs = parse_yaml(text).get("jobs", {})
     values = {}
+    linked: set[str] = set()
+    matching = [k for k, v in jobs.items() if v.get("name", k) == failed.get("name")]
+    failed_steps = {step.get("name") for step in failed.get("steps", []) if step.get("conclusion") in ghlogs.FAILED}
     for name, job in jobs.items():
+        if matching == [name]:
+            linked.add(f"{name} runs-on")
+            steps = job.get("steps", [])
+            hits = [step for step in steps if (step.get("name") or "Run " + step.get("uses", "")) in failed_steps]
+            if len(hits) == 1 and "uses" in hits[0]:
+                linked.add(f"{name} {hits[0]['uses'].partition('@')[0]}")
         if "runs-on" in job:
             values[f"{name} runs-on"] = str(job["runs-on"])
         for step in [job, *job.get("steps", [])]:
@@ -181,12 +193,23 @@ def _settings(text: str) -> dict[str, str]:
             if sep:
                 key = f"{name} {action}"
                 values[key] = values.get(key, "") + (", " if key in values else "") + version
-    return values
+    return values, linked
 
 
-def _workflow_changes(before: str, after: str) -> list[str]:
-    old, new = _settings(before), _settings(after)
-    return [f"{_safe(k)}: {_safe(old[k])} -> {_safe(v)}" for k, v in new.items() if k in old and v != old[k]][:20]
+def _workflow_changes(before: str, after: str, job: dict) -> tuple[list[str], list[str]]:
+    old, _ = _settings(before, {})
+    new, linked = _settings(after, job)
+    changes = []
+    relevant = []
+    for key, value in new.items():
+        if key not in old or value == old[key]:
+            continue
+        display = f"{_safe(key)}: {_safe(old[key])} -> {_safe(value)}"
+        if len(changes) < 20:
+            changes.append(display)
+        if key in linked and "," not in value and "," not in old[key]:
+            relevant.append(display)
+    return changes, relevant
 
 
 def _image(text: str) -> str | None:
@@ -253,10 +276,21 @@ def suspects(comparison: dict, result: dict, nearby: list[dict] | None = None) -
         rows = result["excerpt"]
     locations = _locations(files, nearby if nearby is not None else rows)
     reasons = [f"Possible: {path} changed and log line {n} points there." for path, n in locations.items()]
+    reasons.extend(
+        f"Possible: {setting} changed in the failed job or step." for setting in comparison.get("failed_settings", [])
+    )
     # A relative import or a manifest from a different ecosystem is weak evidence.
     manifests: set[str] = set()
-    if re.search(r"""Cannot find (?:module|package) ['"][@\w-]""", proof):
-        manifests = {"yarn.lock", "package-lock.json", "package.json", "pnpm-lock.yaml", "bun.lock"}
+    reason = "a module is missing"
+    js = {"yarn.lock", "package-lock.json", "package.json", "pnpm-lock.yaml", "bun.lock", "npm-shrinkwrap.json"}
+    if re.search(r"\bnpm (?:ERR!|error).*(?:\bERESOLVE\b|peer dep(?:endency)?)", proof):
+        manifests = js
+        reason = "npm reports a dependency conflict"
+    elif re.search(r"\brequires rustc \d", proof):
+        manifests = {"Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml"}
+        reason = "Cargo requires a different rustc version"
+    elif re.search(r"""Cannot find (?:module|package) ['"][@\w-]""", proof):
+        manifests = js
     elif re.search(r"No module named|ModuleNotFoundError", proof):
         manifests = {"uv.lock", "pyproject.toml", "Pipfile", "Pipfile.lock", "poetry.lock"}
         manifests.update(
@@ -265,7 +299,7 @@ def suspects(comparison: dict, result: dict, nearby: list[dict] | None = None) -
             if PurePosixPath(p).name.startswith("requirements")
         )
     reasons.extend(
-        f"Possible: {p} changed and a module is missing."
+        f"Possible: {p} changed and {reason}."
         for p in files.get("dependencies", [])
         if PurePosixPath(p).name in manifests and p not in locations
     )

@@ -367,3 +367,50 @@ def test_context_boundaries(middle):
 def test_captured_frame():
     log = 'E   assert 1 == 2\n---- Captured log call ----\nFile "src/a.py", line 1\nFAILED tests/a.py::test_a'
     assert not links(log, ["src/a.py"])
+
+
+@pytest.mark.parametrize(
+    ("text", "path"),
+    [
+        ("npm error code ERESOLVE", "package.json"),
+        ("npm ERR! peer dependency conflict", "pnpm-lock.yaml"),
+        ("error: library requires rustc 1.86", "Cargo.toml"),
+        ("error: library requires rustc 1.86", "Cargo.lock"),
+        ("error: library requires rustc 1.86", "rust-toolchain.toml"),
+        ("error: library requires rustc 1.86", "rust-toolchain"),
+    ],
+)
+def test_dependency_signal(text, path):
+    h = History()
+    h.diff["files"] = [{"filename": p} for p in (path, "poetry.lock")]
+    c = h.fetch().comparison
+    control = diagnose.diagnose(diagnose.Request(text), cli.NoDocs(), False, {})
+    result = diagnose.diagnose(diagnose.Request(text, comparison=c), cli.NoDocs(), False, {})
+    suspects = result.pop("comparison")["suspects"]
+    assert result == control
+    assert len(suspects) == 1 and path in suspects[0]
+
+
+@pytest.mark.parametrize(
+    ("job", "step", "count"), [("build", "Build", 2), ("build", "Publish", 1), ("other", "Build", 0)]
+)
+def test_workflow_signal(job, step, count):
+    h = History()
+    h.diff["files"] = [{"filename": ".github/workflows/ci.yml"}]
+    h.old_yaml = (
+        "jobs: {ci: {name: "
+        + job
+        + ", runs-on: ubuntu-22.04, steps: [{name: "
+        + step
+        + ", uses: actions/checkout@v3}]}}"
+    )
+    h.workflow = httpx.Response(200, text=h.old_yaml.replace("22.04", "24.04").replace("v3", "v4"))
+    c = h.fetch().comparison
+    result = diagnose.diagnose(diagnose.Request("unknown", comparison=c), cli.NoDocs(), False, {})
+    suspects = result["comparison"]["suspects"]
+    assert len(suspects) == count
+    assert result["status"] == "not_enough_evidence"
+    if count:
+        assert "runs-on" in str(suspects)
+    if count == 2:
+        assert "actions/checkout" in str(suspects)
