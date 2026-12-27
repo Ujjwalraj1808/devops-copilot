@@ -858,8 +858,11 @@ def split_workflow(message: str) -> tuple[str, str | None]:
     return re.sub(r"^[ \t]*```[^\n`]*$", "", message, flags=re.MULTILINE), workflow
 
 
-def from_url(ref: ghlogs.RunRef, note: str = "", *, compare: bool = True) -> Request:
-    fetched = ghlogs.fetch(ref) if compare else ghlogs.fetch(ref, compare=False)
+def from_url(ref: ghlogs.RunRef, note: str = "", *, compare: bool = True, access: str | None = None) -> Request:
+    if access is not None:
+        fetched = ghlogs.fetch(ref, compare=compare, access=access)
+    else:
+        fetched = ghlogs.fetch(ref) if compare else ghlogs.fetch(ref, compare=False)
     source = {
         "kind": "url",
         "url": fetched.run_url,

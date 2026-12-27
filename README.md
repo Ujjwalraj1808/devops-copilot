@@ -44,6 +44,27 @@ For optional model settings, see [Configuration](#configuration). The interactiv
 To load those settings, insert `--env-file .env` after `uv run` in the server command.
 Compose uses the configured host port and keeps container port 8000. See [deployment](DEPLOY.md).
 
+### Connect GitHub on localhost (optional)
+
+Use this on a trusted computer with one server process. A Student Pack subscription is not required.
+The operator registers a [GitHub App](https://github.com/settings/apps/new) once.
+
+1. Set the homepage to `http://127.0.0.1:8000` and callback URL to
+   `http://127.0.0.1:8000/github/callback`. Match both ports to PORT if changed. Disable webhooks.
+2. Grant **Actions** and **Contents** read-only access plus the required read-only metadata.
+   Install on selected repositories. No write permissions, personal token or private signing key is needed.
+3. Set `GH_APP_CLIENT_ID` and `GH_APP_CLIENT_SECRET` in the server environment using the app's client ID and
+   client secret. Keep secrets out of chat, commits and frontend code. Start the local server as above.
+4. Open the numeric loopback address, select **Connect GitHub**, authorize on GitHub and choose a repository.
+   Selection immediately diagnoses its latest failed run using local rules, including comparison when available.
+   This does not subscribe to future failures. The picker checks up to ten installations and the first page
+   of repositories per installation. Private repositories stay disabled unless ALLOW_PRIVATE_REPOS is enabled.
+
+Disconnect ends the local connection. Sign-in lasts up to one hour and is lost on restart.
+Revoke the app in GitHub settings to withdraw GitHub authorization. Saved diagnoses remain in this browser's
+chat history until deleted or expired. Later AI chat may include that history. Connecting GitHub does not
+sign you into a shared chat account or change the credentials used for manually pasted URLs.
+
 ## What it does
 
 ### Diagnose a failure

@@ -38,6 +38,7 @@ from devops_copilot import (
     assistant,
     chat,
     config,
+    connect,
     diagnose,
     files,
     gemini,
@@ -156,6 +157,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="DevOps Copilot", lifespan=lifespan)
 
 
+app.include_router(connect.router)
+
+
 def client_ip(request: Request) -> str:
     """The rate-limit key; forwarded headers count only when they come from a configured proxy."""
     peer = request.client.host if request.client else None
@@ -200,7 +204,9 @@ async def guard(request: Request, call_next):
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > body_limit(path):
         return JSONResponse({"detail": netguard.BODY_TOO_LARGE}, status_code=413)
-    if path in RATE_LIMITED_ROUTES and not app.state.rate_limiter.allow(client_ip(request), time.time()):
+    if (path in RATE_LIMITED_ROUTES or path.startswith("/github/")) and not app.state.rate_limiter.allow(
+        client_ip(request), time.time()
+    ):
         log_request(path, 429, time.perf_counter(), {})
         detail = f"Rate limit exceeded: at most {config.RATE_LIMIT_PER_MINUTE} requests per minute per IP. Try again shortly."
         return JSONResponse({"detail": detail}, status_code=429)
@@ -217,6 +223,8 @@ async def guard(request: Request, call_next):
             samesite="lax",
             secure=is_https(request),
         )
+    if path.startswith("/github/"):
+        response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -390,6 +398,30 @@ def post_chat(req: ChatRequest, request: Request):
             stats=stats,
         )
     return StreamingResponse(sse(events, "/chat", started, stats), media_type="text/event-stream")
+
+
+class LatestRequest(BaseModel):
+    session_id: str = Field(pattern=ID_PATTERN)
+    repo: str = Field(pattern=r"^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$", max_length=150)
+
+
+@app.post("/github/latest")
+def github_latest(req: LatestRequest, request: Request):
+    started = time.perf_counter()
+    access = connect.token(request)
+    conversations = writable_store(request, req.session_id)
+    stats: dict = {}
+    try:
+        ref = connect.latest(access, req.repo)
+        loaded = diagnose.from_url(ref, access=access)
+    except ghlogs.LogFetchError as e:
+        raise HTTPException(e.status, str(e)) from e
+    except (KeyError, ValueError, TypeError, AttributeError):
+        raise HTTPException(502, "Unexpected GitHub response.") from None
+    events = assistant.diagnose_turn(
+        req.session_id, lambda: loaded, "Latest failed GitHub run", False, app.state.retriever, conversations, stats
+    )
+    return StreamingResponse(sse(events, "/github/latest", started, stats), media_type="text/event-stream")
 
 
 @app.post("/diagnose")

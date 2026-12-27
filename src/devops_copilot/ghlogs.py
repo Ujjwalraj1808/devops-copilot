@@ -203,10 +203,12 @@ def _workflow(session: _Session, base: str, run: dict) -> tuple[str | None, str 
     return path, body.decode("utf-8", errors="replace") if response.status_code == 200 else None
 
 
-def fetch(ref: RunRef, transport: httpx.BaseTransport | None = None, *, compare: bool = True) -> FetchedLog:
+def fetch(
+    ref: RunRef, transport: httpx.BaseTransport | None = None, *, compare: bool = True, access: str | None = None
+) -> FetchedLog:
     from devops_copilot import changes
 
-    session = _Session(os.environ.get("GITHUB_TOKEN") or None, transport)
+    session = _Session(access if access is not None else os.environ.get("GITHUB_TOKEN") or None, transport)
     base = f"/repos/{ref.owner}/{ref.repo}"
     with session.client:
         run = session.json(f"{base}/actions/runs/{ref.run_id}")
