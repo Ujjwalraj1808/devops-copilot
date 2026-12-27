@@ -77,3 +77,12 @@ def test_connect(monkeypatch):
     assert "/github/latest" in client.get("/").text
     assert client.post("/github/logout", headers={"Origin": base}).status_code == 200
     assert client.get("/github/repos").status_code == 401
+    login = client.get("/github/login")
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    assert client.get("/github/callback?code=fake&state=" + state).status_code == 303
+    monkeypatch.setattr(connect, "transport", httpx.MockTransport(lambda req: httpx.Response(401)))
+    assert client.get("/github/repos").status_code == 401
+    monkeypatch.setattr(connect, "transport", httpx.MockTransport(fake))
+    assert client.get("/github/repos").status_code == 401
+    assert client.post("/github/logout", headers={"Origin": base}).status_code == 200
+    assert client.get("/github/repos").status_code == 401

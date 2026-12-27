@@ -137,6 +137,10 @@ class _Session:
         return data
 
 
+class AuthorizationRejected(LogFetchError):
+    """GitHub rejected the credential supplied for this request."""
+
+
 def _check(response: httpx.Response) -> None:
     code = response.status_code
     if code == 200:
@@ -146,7 +150,7 @@ def _check(response: httpx.Response) -> None:
     if code == 404:
         raise LogFetchError("GitHub has no such run, or it is private.", 404)
     if code == 401:
-        raise LogFetchError("GitHub rejected GITHUB_TOKEN. It may have expired.")
+        raise AuthorizationRejected("GitHub rejected GITHUB_TOKEN. It may have expired.")
     raise LogFetchError(f"GitHub answered HTTP {code}.")
 
 
