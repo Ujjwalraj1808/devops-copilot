@@ -102,7 +102,7 @@ def product_help(message: str) -> str:
     if english:
         return (
             "Paste a failed **GitHub Actions** run URL or log in **Diagnose failure**. I can show the failing step, numbered evidence, a suggested fix and changes since a successful run. I can also review workflow YAML. "
-            "I cannot browse your entire account or push changes. Never paste a password or token here."
+            "If Connect GitHub is enabled on localhost, sign in there and choose a repo to diagnose its latest failed run automatically. I cannot browse your entire account or push changes. Never paste a password or token here."
         )
     if re.fullmatch(
         r"(?:(?:ye )?batao )?(?:(?:tum|aap|tu) )?(?:(?:mere liye )?kya (?:kya )?k(?:a)?r sakt[aeiy]+ (?:ho|hai|hain)|(?:mere|mera|meri) github(?: account)?(?: ko)? (?:dekh|access kar) sakte ho|(?:mai[n]? )?ag(?:a)?r login k(?:a)?r (?:du|dun|doon) to(?:h)?(?: tum)? (?:kroge|karoge))",
@@ -110,7 +110,7 @@ def product_help(message: str) -> str:
     ):
         return (
             "**Diagnose failure** mein failed **GitHub Actions** run URL ya log do. Main failing step, exact log lines, possible fix aur pichhle successful run se changes dikha sakta hoon. Workflow YAML bhi check kar sakta hoon. "
-            "Poora account browse ya code push nahi kar sakta. Chat mein password ya token mat bhejna."
+            "Localhost par Connect GitHub dikhe toh login karke repo chuno. Latest failed run ka diagnosis automatically hoga. Poora account browse ya code push nahi kar sakta. Chat mein password ya token mat bhejna."
         )
     return ""
 
@@ -164,7 +164,9 @@ def run_turn(
     if mode in ("auto", "general") and not attached and (help_text := product_help(message)):
         stats["route"] = state["route"] = "general"
         state["route_reason"] = "Product help"
-        replies = iter([{"event": "delta", "text": help_text}, {"event": "done", "sources": [], "citation_ok": True}])
+        replies: Iterator[dict] = iter(
+            [{"event": "delta", "text": help_text}, {"event": "done", "sources": [], "citation_ok": True}]
+        )
         return persist_events(store, conversation_id, message, replies, state)
     if decision.name == "docs":
         if attached:

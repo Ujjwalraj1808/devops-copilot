@@ -209,6 +209,12 @@
 
   <div class="index-note" id="indexNote" role="status" hidden></div>
 
+  <div id="githubPanel" hidden style="padding:8px 16px; font-size:14px">
+    <a href="/github/login" id="githubLogin">Connect GitHub</a>
+    <select id="githubRepo" aria-label="Choose a repository to diagnose its latest failed run" hidden></select>
+    <button type="button" id="githubLogout" hidden>Disconnect</button>
+    <span role="status" id="githubNote"></span>
+  </div>
   <main id="scroller"><div id="chat" aria-live="polite" aria-label="Conversation"></div></main>
 
   <form id="form" autocomplete="off">
@@ -817,13 +823,52 @@ async function showIndexStatus() {
   } catch { note.hidden = true; }
 }
 
-// ---------- Start ----------
+async function githubPanel() {
+  if (typeof location === "undefined" || location.hostname !== "127.0.0.1") return;
+  const panel = $("githubPanel"), select = $("githubRepo"), note = $("githubNote");
+  try {
+    const res = await fetch("/github/repos");
+    if (res.status === 403) return;
+    panel.hidden = false;
+    if (res.status === 401) {
+      note.textContent = "Read-only · Diagnose the latest failed run";
+      return;
+    }
+    $("githubLogout").hidden = false;
+    $("githubLogout").onclick = async () => {
+      const result = await fetch("/github/logout", {method:"POST"});
+      if (result.ok) location.replace("/");
+      else note.textContent = "Disconnect failed. Try again.";
+    };
+    if (!res.ok) { note.textContent = "Could not list repositories. Check app access."; return; }
+    const names = await res.json();
+    $("githubLogin").hidden = true;
+    note.textContent = names.length ? "Selecting a repo runs a local diagnosis and saves it in this chat." : "Install the GitHub App on a repository first.";
+    select.hidden = !names.length;
+    select.add(new Option("Choose repository", ""));
+    for (const name of names) select.add(new Option(name, name));
+    select.onchange = async () => {
+      const repo = select.value;
+      select.value = "";
+      if (!repo || busy) return;
+      select.disabled = true;
+      try {
+        chat.querySelector(".welcome")?.remove();
+        addUser("Diagnose latest failed run in " + repo);
+        await run({session_id:conversationId,repo}, "Finding the latest failed run…", "/github/latest");
+      } finally { select.disabled = false; }
+    };
+  } catch { note.textContent = "Unable to connect to GitHub."; }
+}
+
+ // ---------- Start ----------
 (async function init() {
   showWelcome(); autoGrow(); showIndexStatus();
   await refreshList();
   const saved = $("list").querySelector(`.conv[data-id="${CSS.escape(conversationId)}"]`);
   if (saved) openConversation(conversationId);
   else { conversationId = newId(); localStorage.setItem("dc_conversation", conversationId); }  // not ours (any more): its id would answer 404
+  githubPanel();
 })();
 </script>
 </body>
