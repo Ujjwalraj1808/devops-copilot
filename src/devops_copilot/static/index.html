@@ -32,6 +32,10 @@
   [hidden] { display: none !important; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
+  #githubPanel { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; font-size:14px; background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+  #githubNote { flex:1 1 230px; color:var(--muted); }
+  #githubLogin, #githubLogout, #githubRefresh, #githubRepo { border-radius:8px; padding:8px 12px; font:inherit; color:var(--ink); background:var(--side); border:1px solid var(--line); max-width:100%; }
+  #githubLogin { background:#166534; color:white; text-decoration:none; font-weight:600; }
   /* ---- sidebar ---- */
   aside { width: 272px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 14px 14px 8px; }
@@ -209,11 +213,12 @@
 
   <div class="index-note" id="indexNote" role="status" hidden></div>
 
-  <div id="githubPanel" hidden style="padding:8px 16px; font-size:14px">
+  <div id="githubHome"></div><div id="githubPanel" hidden>
+    <span role="status" id="githubNote"></span>
     <a href="/github/login" id="githubLogin">Connect GitHub</a>
     <select id="githubRepo" aria-label="Choose a repository to diagnose its latest failed run" hidden></select>
     <button type="button" id="githubLogout" hidden>Disconnect</button>
-    <span role="status" id="githubNote"></span>
+    <button type="button" id="githubRefresh">Refresh</button>
   </div>
   <main id="scroller"><div id="chat" aria-live="polite" aria-label="Conversation"></div></main>
 
@@ -331,7 +336,7 @@ function textBlocks(text, sources) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     let m;
-    if (!line.trim()) { flushPara(); flushList(); }
+    if (!line.trim()) { flushPara(); }
     else if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { flushPara(); flushList(); out.push("<hr>"); }
     else if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
       flushPara(); flushList();
@@ -345,6 +350,18 @@ function textBlocks(text, sources) {
     } else if ((m = /^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$/.exec(line))) {
       flushPara();
       const tag = m[1] ? "ul" : "ol";
+      if (list?.tag === "ol" && tag === "ul") {
+        const nested = [];
+        while (i < lines.length) {
+          const bullet = /^\s*[-*•]\s+(.*)$/.exec(lines[i]);
+          if (!bullet) break;
+          nested.push("<li>" + inline(bullet[1], sources) + "</li>");
+          i++;
+        }
+        i--;
+        list.items[list.items.length - 1] += "<ul>" + nested.join("") + "</ul>";
+        continue;
+      }
       if (!list || list.tag !== tag) { flushList(); list = {tag, items: []}; }
       list.items.push(inline(m[3], sources));
     } else { flushList(); para.push(inline(line, sources)); }
@@ -512,6 +529,10 @@ function setBotDone(div, text, done, analysis) {
   div.querySelector(".meta").innerHTML = done ? routeBadge(done.route, done.route_reason) : "";
   div.querySelector(".body").innerHTML = finalHtml(text, done, analysis);
   div.dataset.text = text;
+  if (done?.route_reason === "Product help") {
+    div.querySelector(".bubble").append(githubCard);
+    if (busy) githubPanel().then(scrollDown);
+  }
   div.querySelector(".actions").innerHTML = `<button type="button" class="copy-answer">Copy answer</button>`;
 }
 
@@ -539,6 +560,7 @@ async function refreshList() {
 
 function showWelcome() {
   $("title").textContent = "New chat";
+  $("githubHome").append(githubCard);
   chat.innerHTML = `<div class="welcome"><h2>How can I help?</h2>
     <p>Ask anything. DevOps questions are answered from the official GitHub Actions and Docker docs with citations; current events use web search; code questions get debugging help; attach a PDF, DOCX or code file to ask about it.</p>
     <div class="cards">${CARDS.map(([k, t]) => `<button type="button" class="card" data-text="${escapeHtml(t)}"><b>${escapeHtml(k)}</b><span>${escapeHtml(t)}</span></button>`).join("")}</div></div>`;
@@ -551,12 +573,14 @@ async function openConversation(id) {
   const conv = await res.json();
   conversationId = id; localStorage.setItem("dc_conversation", id);
   $("title").textContent = conv.title;
+  $("githubHome").append(githubCard);
   chat.innerHTML = "";
   for (let i = 0; i < conv.messages.length; i++) {
     const m = conv.messages[i];
     if (m.role === "user") addUser(m.text, (m.meta.files || []).map(f => f.name));
     else { const div = addBot("", m.meta); setBotDone(div, m.text, m.meta, m.meta.analysis); }
   }
+  if (chat.contains(githubCard)) githubPanel();
   attached = conv.files.slice(-3).map(f => ({id: f.id, name: f.name, kind: f.kind, status: "ready"}));   // files stay attached to the chat
   renderAttached();
   document.body.classList.remove("drawer");
@@ -643,6 +667,7 @@ async function stream(body, bot, path) {
   controller = new AbortController();
   const res = await fetch(path, {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body), signal: controller.signal});
   if (!res.ok) {
+    if (path === "/github/latest" && [401,403,502].includes(res.status)) githubPanel();
     const err = await res.json().catch(() => ({detail: res.statusText}));
     bot.querySelector(".body").innerHTML = errorBox(httpErrorText(res.status, err.detail), ![400, 413, 422].includes(res.status));
     return;
@@ -673,6 +698,7 @@ async function stream(body, bot, path) {
 
 function setBusy(on) {
   busy = on;
+  $("githubRepo").disabled = on;
   sendBtn.textContent = on ? "Stop" : "Send";
   sendBtn.classList.toggle("stop", on);
   sendBtn.type = on ? "button" : "submit";
@@ -823,34 +849,55 @@ async function showIndexStatus() {
   } catch { note.hidden = true; }
 }
 
+const githubCard = $("githubPanel");
+$("githubRefresh").onclick = () => githubPanel();
+window.addEventListener("pageshow", event => { if (event.persisted) githubPanel(); });
+
 async function githubPanel() {
-  if (typeof location === "undefined" || location.hostname !== "127.0.0.1") return;
   const panel = $("githubPanel"), select = $("githubRepo"), note = $("githubNote");
+  const login = $("githubLogin"), logout = $("githubLogout");
+  const request = Symbol();
+  panel.request = request;
+  select.replaceChildren();
+  select.hidden = login.hidden = logout.hidden = true;
+  const inline = chat.contains(panel);
+  panel.hidden = !inline;
+  note.textContent = "Checking GitHub…";
+  if (location.hostname !== "127.0.0.1") {
+    note.textContent = "GitHub sign-in requires the local server at 127.0.0.1.";
+    return;
+  }
   try {
-    const res = await fetch("/github/repos");
-    if (res.status === 403) return;
-    panel.hidden = false;
-    if (res.status === 401) {
-      note.textContent = "Read-only · Diagnose the latest failed run";
+    const res = await fetch("/github/repos", {cache:"no-store"});
+    const names = res.ok ? await res.json() : [];
+    if (panel.request !== request) return;
+    if (res.status === 403) {
+      note.textContent = "GitHub sign-in is not configured. Set up the GitHub App on the local server first.";
       return;
     }
-    $("githubLogout").hidden = false;
-    $("githubLogout").onclick = async () => {
-      const result = await fetch("/github/logout", {method:"POST"});
-      if (result.ok) location.replace("/");
-      else note.textContent = "Disconnect failed. Try again.";
+    panel.hidden = false;
+    if (res.status === 401) {
+      login.hidden = false;
+      note.textContent = "GitHub not connected · Sign in to choose a repository.";
+      return;
+    }
+    if (!res.ok) { note.textContent = "Could not verify GitHub access. Try Refresh."; return; }
+    logout.hidden = false;
+    logout.onclick = async () => {
+      try {
+        const result = await fetch("/github/logout", {method:"POST"});
+        if (result.ok) return githubPanel();
+      } catch { /* keep the current state until verified */ }
+      note.textContent = "Could not disconnect. Try again.";
     };
-    if (!res.ok) { note.textContent = "Could not list repositories. Check app access."; return; }
-    const names = await res.json();
-    $("githubLogin").hidden = true;
-    note.textContent = names.length ? "Selecting a repo runs a local diagnosis and saves it in this chat." : "Install the GitHub App on a repository first.";
+    note.textContent = names.length ? "GitHub connected · Choose a repository to diagnose its latest failed run here (read-only)." : "GitHub connected · No available repositories. Check the app installation and permissions.";
     select.hidden = !names.length;
     select.add(new Option("Choose repository", ""));
     for (const name of names) select.add(new Option(name, name));
     select.onchange = async () => {
       const repo = select.value;
       select.value = "";
-      if (!repo || busy) return;
+      if (!repo || busy || request !== panel.request) return;
       select.disabled = true;
       try {
         chat.querySelector(".welcome")?.remove();
@@ -858,17 +905,23 @@ async function githubPanel() {
         await run({session_id:conversationId,repo}, "Finding the latest failed run…", "/github/latest");
       } finally { select.disabled = false; }
     };
-  } catch { note.textContent = "Unable to connect to GitHub."; }
+  } catch {
+    if (panel.request !== request) return;
+    panel.hidden = false;
+    note.textContent = "GitHub status unavailable. Try Refresh.";
+  } finally {
+    if (inline && request === panel.request && location.hash === "#github") scrollDown();
+  }
 }
 
- // ---------- Start ----------
+// ---------- Start ----------
 (async function init() {
   showWelcome(); autoGrow(); showIndexStatus();
   await refreshList();
   const saved = $("list").querySelector(`.conv[data-id="${CSS.escape(conversationId)}"]`);
-  if (saved) openConversation(conversationId);
+  if (saved) await openConversation(conversationId);
   else { conversationId = newId(); localStorage.setItem("dc_conversation", conversationId); }  // not ours (any more): its id would answer 404
-  githubPanel();
+  if (!chat.contains(githubCard)) githubPanel();
 })();
 </script>
 </body>

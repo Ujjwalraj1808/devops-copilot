@@ -96,21 +96,29 @@ def diagnose_turn(
 def product_help(message: str) -> str:
     query = " ".join(message.lower().strip(" ?!.").split())
     english = re.fullmatch(
-        r"(?:what can you do(?: for me)?|how can you help(?: me)?|can you (?:see|access|browse|connect to) my github(?: account)?|can i (?:login|log in) with github)",
+        r"(?:is (?:my )?github connected|(?:connect|disconnect) github|github (?:login|status|repos?|repositories)"
+        r"|(?:show|list) (?:my )?github (?:repos|repositories)|diagnose (?:my |the )?latest failed (?:github )?run"
+        r"|can you automate (?:my )?github|what can you do(?: for me)?|how can you help(?: me)?"
+        r"|can you (?:see|access|browse|connect to) my github(?: account)?|can i (?:login|log in) with github)",
         query,
     )
     if english:
         return (
-            "Paste a failed **GitHub Actions** run URL or log in **Diagnose failure**. I can show the failing step, numbered evidence, a suggested fix and changes since a successful run. I can also review workflow YAML. "
-            "If Connect GitHub is enabled on localhost, sign in there and choose a repo to diagnose its latest failed run automatically. I cannot browse your entire account or push changes. Never paste a password or token here."
+            "In **Diagnose failure**, paste a failed **GitHub Actions** run URL or log. I can show the failing step, numbered evidence, a suggested fix and changes since a successful run. I can also review workflow YAML. "
+            "Check the GitHub status below. Choose a repository to diagnose its latest failed run once, read-only. If the logs are inconclusive, I’ll say so. I cannot browse your entire account or push changes. Never paste a password or token here."
         )
     if re.fullmatch(
-        r"(?:(?:ye )?batao )?(?:(?:tum|aap|tu) )?(?:(?:mere liye )?kya (?:kya )?k(?:a)?r sakt[aeiy]+ (?:ho|hai|hain)|(?:mere|mera|meri) github(?: account)?(?: ko)? (?:dekh|access kar) sakte ho|(?:mai[n]? )?ag(?:a)?r login k(?:a)?r (?:du|dun|doon) to(?:h)?(?: tum)? (?:kroge|karoge))",
+        r"(?:(?:ye |ab )?batao )?(?:(?:tum|aap|tu) )?"
+        r"(?:(?:mera )?github (?:connect(?:ed)? hai(?: kya)?|connect karo|(?:ka )?latest failed run diagnose karo"
+        r"|login k(?:a)?r (?:du|dun|doon) to(?:h)? (?:usko )?automate k(?:a)?r sakte ho)"
+        r"|(?:mere liye )?kya (?:kya )?k(?:a)?r sakt[aeiy]+ (?:ho|hai|hain)"
+        r"|(?:mere|mera|meri) github(?: account)?(?: ko)? (?:dekh|access kar) sakte ho"
+        r"|(?:mai[n]? )?ag(?:a)?r login k(?:a)?r (?:du|dun|doon) to(?:h)?(?: tum)? (?:kroge|karoge))",
         query,
     ):
         return (
             "**Diagnose failure** mein failed **GitHub Actions** run URL ya log do. Main failing step, exact log lines, possible fix aur pichhle successful run se changes dikha sakta hoon. Workflow YAML bhi check kar sakta hoon. "
-            "Localhost par Connect GitHub dikhe toh login karke repo chuno. Latest failed run ka diagnosis automatically hoga. Poora account browse ya code push nahi kar sakta. Chat mein password ya token mat bhejna."
+            "Neeche GitHub status dekho. Repo chunte hi uska latest failed run ek baar read-only mode mein check hoga. Evidence kam ho toh main wajah guess nahi karunga. Poora account browse ya code push nahi kar sakta. Chat mein password ya token mat bhejna."
         )
     return ""
 

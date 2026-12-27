@@ -135,6 +135,9 @@ def repositories(access: str) -> list[str]:
 def repos(request: Request):
     try:
         return repositories(token(request))
+    except ghlogs.AuthorizationRejected:
+        _sessions.pop(request.cookies.get("dc_connect", ""), None)
+        raise HTTPException(401, "Reconnect GitHub.") from None
     except (ghlogs.LogFetchError, KeyError, TypeError, ValueError):
         raise HTTPException(502, "Cannot list repositories. Check the GitHub App installation.") from None
 
