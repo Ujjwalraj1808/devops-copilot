@@ -37,6 +37,12 @@ def test_citation_after_closing_fence_stays_outside_the_block() -> None:
     assert "<h5>With setup-ruby</h5>" in html
 
 
+def test_numbered_sections_with_bullets():
+    html = render("1. Diagnose\n\n- logs\n\n1. Compare\n\n- files\n\n1. Fix")
+    assert html.count("<ol>") == 1 and html.count("<ul>") == 2
+    assert "logs</li></ul></li><li>Compare" in html
+
+
 def test_text_after_a_code_block_is_kept() -> None:
     html = render("before\n```bash\necho hi\n```\nafter")
     assert "<p>before</p>" in html and "<p>after</p>" in html
@@ -89,3 +95,45 @@ def test_patch_status_in_diagnosis_card(status, label):
     }
     html = render_card({"title": "Test", "method": "llm", "root_cause": "example", "checks": {}, "patch": patch})
     assert label in html
+
+
+def test_github_chat_controls():
+    page = INDEX.read_text(encoding="utf-8")
+    start = page.index("async function githubPanel")
+    end = page.index("// ---------- Start", start)
+    script = (
+        """
+const assert=require('node:assert/strict');
+const nodes={}, $=id=>nodes[id]??={hidden:false,options:[],add(o){this.options.push(o)},replaceChildren(){this.options=[]}};
+const location={hostname:"127.0.0.1"}, conversationId="test", busy=false;
+class Option {constructor(text,value){this.value=value}}
+const chat={contains:()=>true,querySelector:()=>null}, addUser=()=>{},scrollDown=()=>{};
+let status=401, sent;
+const fetch=async()=>({status,ok:status===200,json:async()=>["org/repo"]});
+const run=async(body,label,path)=>{sent={body,path}};
+"""
+        + page[start:end]
+        + """
+(async()=>{
+ await githubPanel();
+ assert.equal($("githubLogin").hidden,false);
+ assert.equal($("githubRepo").hidden,true);
+ status=200;
+ await githubPanel();
+ assert.equal($("githubLogin").hidden,true);
+ const select=$("githubRepo");
+ assert.equal(select.hidden,false);
+ assert.equal(select.options[1].value,"org/repo");
+ select.value="org/repo"; await select.onchange();
+ assert.deepEqual(sent,{body:{session_id:"test",repo:"org/repo"},path:"/github/latest"});
+ status=401; await githubPanel();
+ assert.equal(select.options.length,0);
+ assert.equal($("githubLogin").hidden,false);
+ status=403; await githubPanel();
+ assert.equal($("githubLogin").hidden,true);
+ assert.equal(select.hidden,true);
+})()
+"""
+    )
+    assert NODE
+    subprocess.run([NODE, "-e", script], check=True)
